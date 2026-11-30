@@ -4,7 +4,7 @@ import { getDashboardClient, getBonInterventionParReservation, validerBonInterve
 import { STATUT, STATUT_FALLBACK, STATUTS_ACTIFS } from '../constants/statuts';
 import BonInterventionPrint from '../components/BonInterventionPrint';
 import KanariGeoMap from '../components/KanariGeoMap';
-import MesAbonnements from '../components/MesAbonnements'; // ➕ AJOUT
+import MesAbonnements from '../components/MesAbonnements';
 import OngletPaiementsClient from '../components/paiements/OngletPaiementsClient';
 import OngletCommandesClient from '../components/paiements/OngletCommandesClient';
 import MonPortefeuille from '../components/paiements/MonPortefeuille';
@@ -13,11 +13,19 @@ import { getPaiementsClientMissions, fcfa } from '../util/paiementsApi';
 
 const API = import.meta.env.VITE_API_URL;
 
+// Hauteur de la PremiumNavbar (sticky top-0 dans App.jsx). Ajustez si besoin : 'top-16' = 4rem.
+const NAV_TOP = 'top-16';
+const NAV_H_CALC = 'md:h-[calc(100vh-4rem)]';
+
 const BANNIERES_PUB = [
     { titre: "Astuce Entretien", texte: "Pensez à purger vos radiateurs et vérifier vos installations avant l'arrivée des saisons de forte sollicitation.", badge: "Conseil Pro", gradient: "from-blue-600/20 to-purple-600/20", border: "border-blue-500/30" },
     { titre: "Garantie Sérénité Kanari", texte: "Toutes nos interventions sont suivies et garanties. N'hésitez pas à laisser vos remarques pour améliorer notre service.", badge: "Offre & Sécurité", gradient: "from-purple-600/20 to-pink-600/20", border: "border-purple-500/30" },
     { titre: "Programme Fidélité", texte: "Plus vous utilisez Kanari Service, plus vous bénéficiez d'avantages exclusifs sur vos prochains dépannages !", badge: "Avantage", gradient: "from-emerald-600/20 to-teal-600/20", border: "border-emerald-500/30" },
 ];
+
+// Groupes de statuts pour la gestion des missions
+const STATUTS_EN_COURS = ['ASSIGNEE', 'EN_VALIDATION_ADMIN', 'ACCEPTEE', 'EN_PREPARATION', 'EN_COURS'];
+const STATUTS_INTERVENTIONS = ['ACCEPTEE', 'EN_PREPARATION', 'EN_COURS', 'TERMINEE'];
 
 function StatutBadge({ statut }) {
     const labels = {
@@ -37,7 +45,7 @@ function StatutBadge({ statut }) {
         ANNULEE: 'bg-red-50 text-red-700 border-red-200'
     };
     return (
-        <span className={inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border ${styles[statut] || 'bg-slate-50 text-slate-700 border-slate-200'}}>
+        <span className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border whitespace-nowrap ${styles[statut] || 'bg-slate-50 text-slate-700 border-slate-200'}`}>
             <span className="w-1.5 h-1.5 rounded-full bg-current" />
             {labels[statut] || statut || '—'}
         </span>
@@ -49,12 +57,13 @@ function TypeBadge({ type }) {
     return <span className="inline-flex px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-semibold border border-slate-200">{labels[type] || type || 'Demande'}</span>;
 }
 
-function StatCard({ label, value }) {
+function StatCard({ label, value, onClick }) {
+    const Tag = onClick ? 'button' : 'div';
     return (
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+        <Tag onClick={onClick} className={`bg-white p-5 rounded-2xl border border-slate-200 shadow-sm text-left w-full ${onClick ? 'hover:shadow-md hover:border-amber-300 transition' : ''}`}>
             <span className="text-xs font-bold uppercase tracking-wide text-slate-500 block mb-2">{label}</span>
             <p className="text-3xl font-extrabold tracking-tight text-[#061a3a]">{value ?? '—'}</p>
-        </div>
+        </Tag>
     );
 }
 
@@ -70,7 +79,7 @@ function ChatModal({ mission, userId, token, onClose }) {
 
     const charger = async () => {
         try {
-            const r = await fetch(${API}/api/messages/${mission.id}, { headers: { Authorization: Bearer ${token} } });
+            const r = await fetch(`${API}/api/messages/${mission.id}`, { headers: { Authorization: `Bearer ${token}` } });
             const d = await r.json();
             if (d.success) setMessages(d.data || []);
         } catch { } finally { setInit(false); }
@@ -83,9 +92,9 @@ function ChatModal({ mission, userId, token, onClose }) {
         if (!texte.trim() || sending) return;
         setSending(true);
         try {
-            const r = await fetch(${API}/api/messages, {
+            const r = await fetch(`${API}/api/messages`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: Bearer ${token} },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({ reservationId: mission.id, contenu: texte.trim() })
             });
             const d = await r.json();
@@ -120,10 +129,10 @@ function ChatModal({ mission, userId, token, onClose }) {
                         messages.map(msg => {
                             const moi = msg.senderId === userId;
                             return (
-                                <div key={msg.id} className={flex ${moi ? 'justify-end' : 'justify-start'}}>
-                                    <div className={max-w-[80%] px-4 py-3 rounded-2xl text-sm leading-relaxed shadow-sm ${moi ? 'bg-amber-500 hover:bg-amber-600 text-[#061a3a] rounded-br-xs font-medium' : 'bg-white/[0.05] border border-slate-200 text-slate-700 rounded-bl-xs'}}>
+                                <div key={msg.id} className={`flex ${moi ? 'justify-end' : 'justify-start'}`}>
+                                    <div className={`max-w-[80%] px-4 py-3 rounded-2xl text-sm leading-relaxed shadow-sm ${moi ? 'bg-amber-500 hover:bg-amber-600 text-[#061a3a] rounded-br-xs font-medium' : 'bg-white/[0.05] border border-slate-200 text-slate-700 rounded-bl-xs'}`}>
                                         <p>{msg.contenu}</p>
-                                        <p className={text-[10px] mt-1 text-right ${moi ? 'text-purple-200/70' : 'text-slate-500'}}>
+                                        <p className={`text-[10px] mt-1 text-right ${moi ? 'text-purple-200/70' : 'text-slate-500'}`}>
                                             {new Date(msg.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
                                         </p>
                                     </div>
@@ -145,7 +154,7 @@ function ChatModal({ mission, userId, token, onClose }) {
                     <button
                         onClick={envoyer}
                         disabled={!texte.trim() || sending}
-                        className={px-5 rounded-2xl text-sm font-bold flex items-center justify-center transition-all ${texte.trim() ? 'bg-gradient-to-r from-purple-600 to-indigo-600 hover:opacity-90 text-[#061a3a] shadow-lg shadow-purple-500/25 active:scale-95' : 'bg-slate-50 text-slate-600 cursor-not-allowed'}}>
+                        className={`px-5 rounded-2xl text-sm font-bold flex items-center justify-center transition-all ${texte.trim() ? 'bg-gradient-to-r from-purple-600 to-indigo-600 hover:opacity-90 text-[#061a3a] shadow-lg shadow-purple-500/25 active:scale-95' : 'bg-slate-50 text-slate-600 cursor-not-allowed'}`}>
                         {sending ? '...' : 'Envoyer'}
                     </button>
                 </div>
@@ -164,9 +173,9 @@ function RemarqueModal({ mission, token, onClose, onSaved }) {
     const sauvegarder = async () => {
         setLoading(true);
         try {
-            const r = await fetch(${API}/api/reservations/${mission.id}/remarque, {
+            const r = await fetch(`${API}/api/reservations/${mission.id}/remarque`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json', Authorization: Bearer ${token} },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({ remarque: remarque.trim() })
             });
             const d = await r.json();
@@ -320,7 +329,7 @@ function BonAValiderModal({ mission, token, onClose, onValide }) {
                                             key={n}
                                             type="button"
                                             onClick={() => setNote(n === note ? 0 : n)}
-                                            className={w-9 h-9 rounded-lg text-sm font-bold border transition-all ${n <= note ? 'bg-emerald-500 border-emerald-500 text-slate-950' : 'bg-white/[0.03] border-white/[0.08] text-slate-500 hover:border-white/20'}}
+                                            className={`w-9 h-9 rounded-lg text-sm font-bold border transition-all ${n <= note ? 'bg-emerald-500 border-emerald-500 text-slate-950' : 'bg-white/[0.03] border-white/[0.08] text-slate-500 hover:border-white/20'}`}
                                         >{n}</button>
                                     ))}
                                 </div>
@@ -356,7 +365,7 @@ function BonAValiderModal({ mission, token, onClose, onValide }) {
                 <BonInterventionPrint
                     ref={printRef}
                     type="bon"
-                    numero={BI-${mission.id}}
+                    numero={`BI-${mission.id}`}
                     mission={mission}
                     client={mission.client}
                     prestataire={{ nomEntreprise: nomPrestataire, telephone: bon?.fournisseurBon?.telephone }}
@@ -449,7 +458,7 @@ function CarteDevisReservation({ mission, token, onAccepte }) {
 }
 
 function OngletOffresRecues({ missions, token, onDevisAccepte }) {
-    // ✏️ MODIFIÉ : les visites d'abonnement n'ont pas d'offres
+    // Les visites d'abonnement n'ont pas d'offres
     const missionsEnAttente = missions.filter(m => m.statut === 'EN_ATTENTE' && !m.fournisseurId && !m.abonnementId);
 
     if (missionsEnAttente.length === 0) {
@@ -516,7 +525,7 @@ function CarteRecu({ mission, token, montant }) {
                 <BonInterventionPrint
                     ref={printRef}
                     type="bon"
-                    numero={BI-${mission.id}}
+                    numero={`BI-${mission.id}`}
                     mission={mission}
                     client={mission.client}
                     prestataire={{ nomEntreprise: bon.fournisseurBon?.nomEntreprise || mission.prestataire?.nomEntreprise, telephone: bon.fournisseurBon?.telephone }}
@@ -601,7 +610,7 @@ function OngletProfilClient({ currentUser = {}, onProfilMisAJour }) {
             <h3 className="font-extrabold text-xl text-[#061a3a]">Mon Profil Client</h3>
 
             {message.text && (
-                <div className={p-3.5 rounded-xl text-xs font-semibold border ${message.type === 'error' ? 'bg-rose-500/10 text-rose-400 border-rose-500/20' : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'}}>
+                <div className={`p-3.5 rounded-xl text-xs font-semibold border ${message.type === 'error' ? 'bg-rose-500/10 text-rose-400 border-rose-500/20' : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'}`}>
                     {message.text}
                 </div>
             )}
@@ -641,6 +650,238 @@ function OngletProfilClient({ currentUser = {}, onProfilMisAJour }) {
 }
 
 // ════════════════════════════════════════════════════════════════
+// ➕ MISSIONS PREMIUM : carte avec suivi d'étapes + page de gestion
+// ════════════════════════════════════════════════════════════════
+const ETAPES = ['Demande', 'Attribution', 'Confirmée', 'En cours', 'Terminée', 'Validée'];
+const ETAPE_INDEX = {
+    EN_ATTENTE: 0, ASSIGNEE: 1, EN_VALIDATION_ADMIN: 1, ACCEPTEE: 2,
+    EN_PREPARATION: 2, EN_COURS: 3, TERMINEE: 4, VALIDEE: 5
+};
+
+function MissionCardPremium({ m, montant, etatPaiement, aPayer, onBon, onChat, onAvis, onPayer }) {
+    const [ouvert, setOuvert] = useState(false);
+    const annulee = m?.statut === 'ANNULEE';
+    const idx = ETAPE_INDEX[m?.statut] ?? 0;
+    const date = m?.dateIntervention || m?.createdAt;
+    const prestataire = m?.prestataire?.nomEntreprise;
+    const nomService = m?.service?.nom || m?.serviceNom || 'Service';
+    const besoin = m?.besoin || m?.services?.description;
+    const nbPhotos = Array.isArray(m?.services?.photos) ? m.services.photos.length : 0;
+    const nbDocs = Array.isArray(m?.services?.documents) ? m.services.documents.length : 0;
+    const aVocal = !!m?.services?.vocal;
+    const peutChatter = m?.statut && !['EN_ATTENTE', 'ANNULEE'].includes(m.statut);
+
+    return (
+        <article className="bg-white border border-slate-200 rounded-3xl shadow-sm hover:shadow-md transition-shadow overflow-hidden">
+            <div className="flex flex-wrap items-start justify-between gap-3 p-5 sm:p-6">
+                <div className="flex items-start gap-4 min-w-0">
+                    <div className="w-12 h-12 shrink-0 rounded-2xl bg-[#061a3a] text-amber-400 flex items-center justify-center font-black">
+                        {nomService[0].toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2 flex-wrap">
+                            Réf. #{m?.id}
+                            {m?.abonnementId && <span className="px-2 py-0.5 rounded-md bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200 normal-case tracking-normal">Abonnement</span>}
+                            {m?.type && m.type !== 'classique' && <TypeBadge type={m.type} />}
+                        </p>
+                        <h4 className="font-extrabold text-[#061a3a] text-lg truncate">{nomService}</h4>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                            {prestataire ? `Prestataire : ${prestataire}` : 'Recherche de prestataire…'}
+                        </p>
+                    </div>
+                </div>
+                <StatutBadge statut={m?.statut} />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-px bg-slate-100 border-y border-slate-100 text-xs">
+                <div className="bg-white px-5 py-3">
+                    <span className="text-slate-500 font-semibold block">Date</span>
+                    <strong className="text-[#061a3a]">{date ? new Date(date).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' }) : '—'}</strong>
+                </div>
+                <div className="bg-white px-5 py-3 min-w-0">
+                    <span className="text-slate-500 font-semibold block">Adresse</span>
+                    <strong className="text-[#061a3a] block truncate">{m?.adresse || '—'}</strong>
+                </div>
+                <div className="bg-white px-5 py-3">
+                    <span className="text-slate-500 font-semibold block">{montant.libelle}</span>
+                    <strong className="text-[#061a3a] flex items-center gap-2 flex-wrap">{montant.texte}{etatPaiement}</strong>
+                </div>
+            </div>
+
+            {annulee ? (
+                <p className="px-6 py-4 text-sm font-semibold text-red-700 bg-red-50">Cette demande a été annulée.</p>
+            ) : (
+                <div className="px-5 sm:px-6 py-5">
+                    <div className="flex items-center">
+                        {ETAPES.map((nom, i) => {
+                            const fait = i < idx, courant = i === idx;
+                            return (
+                                <React.Fragment key={nom}>
+                                    <div className="flex flex-col items-center gap-1.5 shrink-0">
+                                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-black border-2 transition ${fait ? 'bg-emerald-500 border-emerald-500 text-white' : courant ? 'bg-amber-500 border-amber-500 text-[#061a3a] ring-4 ring-amber-500/20' : 'bg-white border-slate-300 text-slate-400'}`}>
+                                            {fait ? '✓' : i + 1}
+                                        </div>
+                                        <span className={`hidden sm:block text-[10px] font-bold ${courant ? 'text-[#061a3a]' : fait ? 'text-emerald-700' : 'text-slate-400'}`}>{nom}</span>
+                                    </div>
+                                    {i < ETAPES.length - 1 && <div className={`flex-1 h-0.5 mx-1 sm:-mt-5 ${i < idx ? 'bg-emerald-500' : 'bg-slate-200'}`} />}
+                                </React.Fragment>
+                            );
+                        })}
+                    </div>
+                    <p className="sm:hidden mt-3 text-center text-xs font-bold text-[#061a3a]">Étape {idx + 1}/6 : {ETAPES[idx]}</p>
+                </div>
+            )}
+
+            {ouvert && (
+                <div className="px-5 sm:px-6 pb-5 space-y-3 text-sm">
+                    <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-2">
+                        <p className="text-[10px] uppercase font-bold tracking-wider text-slate-500">Votre demande</p>
+                        <p className="text-slate-700 whitespace-pre-line leading-relaxed">{besoin || 'Aucune description fournie.'}</p>
+                        {(nbPhotos > 0 || nbDocs > 0 || aVocal) && (
+                            <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-bold text-slate-600">
+                                {aVocal && <span className="px-2 py-1 rounded-lg bg-white border border-slate-200">Message vocal</span>}
+                                {nbPhotos > 0 && <span className="px-2 py-1 rounded-lg bg-white border border-slate-200">{nbPhotos} photo(s)</span>}
+                                {nbDocs > 0 && <span className="px-2 py-1 rounded-lg bg-white border border-slate-200">{nbDocs} document(s)</span>}
+                            </div>
+                        )}
+                    </div>
+                    {m?.remarqueClient && (
+                        <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4">
+                            <p className="text-[10px] uppercase font-bold tracking-wider text-amber-700">Votre avis</p>
+                            <p className="text-amber-900 mt-1">{m.remarqueClient}</p>
+                        </div>
+                    )}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-600">
+                        <p>Téléphone : <strong className="text-[#061a3a]">{m?.telephone || '—'}</strong></p>
+                        <p>Créée le : <strong className="text-[#061a3a]">{m?.createdAt ? new Date(m.createdAt).toLocaleString('fr-FR') : '—'}</strong></p>
+                    </div>
+                </div>
+            )}
+
+            <div className="flex flex-wrap gap-2 px-5 sm:px-6 pb-5">
+                {m?.statut === 'TERMINEE' && (
+                    <button onClick={onBon} className="flex-1 min-w-[180px] py-3 bg-gradient-to-r from-emerald-500 to-teal-600 text-slate-950 font-black rounded-xl text-xs shadow">
+                        Voir le bon & valider
+                    </button>
+                )}
+                {aPayer && (
+                    <button onClick={onPayer} className="flex-1 min-w-[180px] py-3 bg-[#061a3a] hover:bg-[#123d72] text-white font-black rounded-xl text-xs shadow transition">
+                        Payer maintenant
+                    </button>
+                )}
+                {m?.statut === 'VALIDEE' && (
+                    <button onClick={onAvis} className="px-4 py-3 border border-amber-300 bg-amber-50 text-amber-800 font-bold rounded-xl text-xs">
+                        {m?.remarqueClient ? 'Modifier mon avis' : 'Laisser un avis'}
+                    </button>
+                )}
+                {peutChatter && (
+                    <button onClick={onChat} className="px-4 py-3 border border-slate-200 bg-white hover:bg-slate-50 text-[#061a3a] font-bold rounded-xl text-xs">Ouvrir le chat</button>
+                )}
+                <button onClick={() => setOuvert(o => !o)} className="ml-auto px-4 py-3 text-xs font-bold text-slate-500 hover:text-[#061a3a]">
+                    {ouvert ? 'Masquer les détails' : 'Voir les détails'}
+                </button>
+            </div>
+        </article>
+    );
+}
+
+const FILTRES = [
+    { id: 'tous', label: 'Toutes', test: () => true },
+    { id: 'valider', label: 'À valider', test: m => m?.statut === 'TERMINEE' },
+    { id: 'cours', label: 'En cours', test: m => STATUTS_EN_COURS.includes(m?.statut) },
+    { id: 'attente', label: 'En attente', test: m => m?.statut === 'EN_ATTENTE' },
+    { id: 'terminees', label: 'Terminées', test: m => m?.statut === 'VALIDEE' },
+    { id: 'annulees', label: 'Annulées', test: m => m?.statut === 'ANNULEE' },
+];
+
+function MissionsGestion({ missions, finance, montantAffiche, navigate, onBon, onChat, onAvis, titre, sousTitre, restreintA }) {
+    const [filtre, setFiltre] = useState('tous');
+    const [recherche, setRecherche] = useState('');
+
+    const base = useMemo(
+        () => (restreintA ? missions.filter(m => restreintA.includes(m?.statut)) : missions),
+        [missions, restreintA]
+    );
+
+    const compteurs = useMemo(() => {
+        const c = {};
+        FILTRES.forEach(f => { c[f.id] = base.filter(f.test).length; });
+        return c;
+    }, [base]);
+
+    const visibles = useMemo(() => {
+        const f = FILTRES.find(x => x.id === filtre) || FILTRES[0];
+        const q = recherche.trim().toLowerCase();
+        return base
+            .filter(f.test)
+            .filter(m => !q || [m?.id, m?.serviceNom, m?.service?.nom, m?.prestataire?.nomEntreprise, m?.adresse]
+                .some(v => String(v ?? '').toLowerCase().includes(q)))
+            .sort((a, b) => new Date(b?.createdAt || 0) - new Date(a?.createdAt || 0));
+    }, [base, filtre, recherche]);
+
+    const filtresAffiches = restreintA ? FILTRES.filter(f => ['tous', 'cours', 'valider'].includes(f.id)) : FILTRES;
+
+    return (
+        <div className="space-y-5 text-left">
+            <div className="flex flex-wrap justify-between items-center gap-3">
+                <div>
+                    <h3 className="font-extrabold text-xl text-[#061a3a]">{titre}</h3>
+                    {sousTitre && <p className="text-xs text-slate-500 mt-0.5">{sousTitre}</p>}
+                </div>
+                <button onClick={() => navigate('/')} className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-[#061a3a] rounded-xl text-xs font-bold">+ Nouvelle demande</button>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-3 sticky top-[7.5rem] md:top-16 z-10 shadow-sm">
+                <input
+                    value={recherche}
+                    onChange={e => setRecherche(e.target.value)}
+                    placeholder="Rechercher par service, prestataire, adresse ou numéro…"
+                    className="w-full bg-slate-50 border border-slate-200 focus:border-amber-400 rounded-xl px-4 py-2.5 text-sm text-slate-700 outline-none"
+                />
+                <div className="flex gap-2 overflow-x-auto pb-1 -mb-1">
+                    {filtresAffiches.map(f => (
+                        <button key={f.id} onClick={() => setFiltre(f.id)}
+                            className={`shrink-0 px-3.5 py-2 rounded-full text-xs font-bold border transition ${filtre === f.id ? 'bg-[#061a3a] text-white border-[#061a3a]' : 'bg-white text-slate-600 border-slate-200 hover:border-amber-300'}`}>
+                            {f.label} <span className={`ml-1 ${filtre === f.id ? 'text-amber-300' : 'text-slate-400'}`}>{compteurs[f.id]}</span>
+                        </button>
+                    ))}
+                </div>
+            </div>
+
+            {visibles.length === 0 ? (
+                <div className="bg-white border border-slate-200 rounded-3xl p-12 text-center space-y-3">
+                    <p className="text-slate-500 text-sm">
+                        {base.length === 0 ? "Vous n'avez encore aucune réservation ici." : 'Aucune mission ne correspond à ce filtre.'}
+                    </p>
+                    {filtre !== 'tous' || recherche ? (
+                        <button onClick={() => { setFiltre('tous'); setRecherche(''); }} className="text-xs font-bold text-amber-600 underline">Réinitialiser les filtres</button>
+                    ) : null}
+                </div>
+            ) : (
+                <div className="space-y-4">
+                    {visibles.map(m => {
+                        const f = finance.missions[m?.id];
+                        return (
+                            <MissionCardPremium
+                                key={m?.id}
+                                m={m}
+                                montant={montantAffiche(m)}
+                                etatPaiement={f && !['sans_bon', 'annulee'].includes(f.etat) ? <EtatPaiementBadge etat={f.etat} /> : null}
+                                aPayer={f?.etat === 'a_payer'}
+                                onBon={() => onBon(m)}
+                                onChat={() => onChat(m)}
+                                onAvis={() => onAvis(m)}
+                                onPayer={() => navigate('/paiement', { state: { reservationId: m.id } })}
+                            />
+                        );
+                    })}
+                </div>
+            )}
+        </div>
+    );
+}
+
+// ════════════════════════════════════════════════════════════════
 // COMPOSANT PRINCIPAL
 // ════════════════════════════════════════════════════════════════
 export default function DashboardClient() {
@@ -652,8 +893,9 @@ export default function DashboardClient() {
     const [remarqueMission, setRemarqueMission] = useState(null);
     const [bonMission, setBonMission] = useState(null);
     const [activeTab, setActiveTab] = useState('overview');
-    const [menuOuvert, setMenuOuvert] = useState(false);
     const [finance, setFinance] = useState({ missions: {}, commandes: [], totaux: null, erreur: null });
+    const dernierJson = useRef('');
+    const dernierFinance = useRef('');
 
     const pubAleatoire = useMemo(() => BANNIERES_PUB[Math.floor(Math.random() * BANNIERES_PUB.length)], []);
     const token = useMemo(() => localStorage.getItem('token'), []);
@@ -684,6 +926,9 @@ export default function DashboardClient() {
     const chargerFinance = async () => {
         try {
             const f = await getPaiementsClientMissions();
+            const json = JSON.stringify(f);
+            if (json === dernierFinance.current) return; // rien de changé : pas de re-rendu
+            dernierFinance.current = json;
             const map = {};
             (f.data || []).forEach(x => { map[x.reservationId] = x; });
             setFinance({ missions: map, commandes: f.commandes || [], totaux: f.totaux || null, erreur: null });
@@ -698,7 +943,12 @@ export default function DashboardClient() {
         try {
             const res = await getDashboardClient();
             if (res?.success) {
-                setMissions(Array.isArray(res.data?.missions) ? res.data.missions : []);
+                const liste = Array.isArray(res.data?.missions) ? res.data.missions : [];
+                const json = JSON.stringify(liste);
+                if (json !== dernierJson.current) { // évite les re-rendus inutiles toutes les 8 s
+                    dernierJson.current = json;
+                    setMissions(liste);
+                }
                 setError(null);
                 chargerFinance();
             } else {
@@ -714,7 +964,9 @@ export default function DashboardClient() {
 
     useEffect(() => {
         chargerDashboard(false);
-        const interval = setInterval(() => chargerDashboard(true), 8000);
+        const interval = setInterval(() => {
+            if (!document.hidden) chargerDashboard(true); // pas de requête si l'onglet est caché
+        }, 8000);
         const onFocus = () => chargerDashboard(true);
         window.addEventListener('focus', onFocus);
         return () => {
@@ -722,6 +974,9 @@ export default function DashboardClient() {
             window.removeEventListener('focus', onFocus);
         };
     }, [token, navigate]);
+
+    // Remonter en haut à chaque changement de rubrique
+    useEffect(() => { window.scrollTo({ top: 0, behavior: 'smooth' }); }, [activeTab]);
 
     if (loading) return (
         <div className="flex items-center justify-center min-h-screen bg-slate-50 text-[#061a3a]">
@@ -750,8 +1005,8 @@ export default function DashboardClient() {
     const missionsActives = missionsList.filter(m => STATUTS_ACTIFS?.includes(m?.statut));
     const missionsAValider = missionsList.filter(m => m?.statut === 'TERMINEE');
     const missionsTerminees = missionsList.filter(m => m?.statut === 'VALIDEE');
-    // ✏️ MODIFIÉ : les visites d'abonnement sont exclues des offres
     const missionsEnAttenteOffres = missionsList.filter(m => m?.statut === 'EN_ATTENTE' && !m?.fournisseurId && !m?.abonnementId);
+    const missionsInterventions = missionsList.filter(m => STATUTS_INTERVENTIONS.includes(m?.statut));
 
     // Source unique : les paiements réels rattachés aux missions (et non Reservation.montantTotal, toujours à 0)
     const toutesTransactions = [...Object.values(finance.missions), ...(finance.commandes || [])].filter(x => !['sans_bon', 'annulee'].includes(x.etat));
@@ -767,23 +1022,28 @@ export default function DashboardClient() {
     };
 
     const tabs = [
-        { id: 'overview', label: 'Vue d\'ensemble', icon: '' },
-        { id: 'missions', label: 'Mes Réservations', icon: '', badge: missionsActives.length + missionsAValider.length },
-        { id: 'offres', label: 'Offres reçues', icon: '', badge: missionsEnAttenteOffres.length },
-        { id: 'commandes', label: 'Mes Commandes', icon: '', badge: (finance.commandes || []).filter(c => c.etat === 'a_payer').length },
-        { id: 'abonnements', label: 'Mes abonnements', icon: '' }, // ➕ AJOUT
-        { id: 'recus', label: 'Mes Reçus', icon: '', badge: missionsTerminees.length },
-        { id: 'portefeuille', label: 'Mon Portefeuille', icon: '' },
-        { id: 'paiements', label: 'Paiements & Transactions', icon: '', badge: toutesTransactions.length },
-        { id: 'profil', label: 'Mon Profil', icon: '' },
+        { id: 'overview', label: "Vue d'ensemble" },
+        { id: 'missions', label: 'Mes Réservations', badge: missionsActives.length + missionsAValider.length },
+        { id: 'interventions', label: 'Mes Interventions', badge: missionsAValider.length },
+        { id: 'offres', label: 'Offres reçues', badge: missionsEnAttenteOffres.length },
+        { id: 'commandes', label: 'Mes Commandes', badge: (finance.commandes || []).filter(c => c.etat === 'a_payer').length },
+        { id: 'abonnements', label: 'Mes abonnements' },
+        { id: 'recus', label: 'Mes Reçus', badge: missionsTerminees.length },
+        { id: 'portefeuille', label: 'Mon Portefeuille' },
+        { id: 'paiements', label: 'Paiements & Transactions', badge: toutesTransactions.length },
+        { id: 'profil', label: 'Mon Profil' },
     ];
 
-    return (
-        <div className="min-h-screen bg-slate-50 text-slate-800 font-sans print:bg-white">
-            <div className="hidden" />
-            <div className="hidden" />
+    const gestionProps = {
+        finance, montantAffiche, navigate,
+        onBon: setBonMission, onChat: setChatMission, onAvis: setRemarqueMission,
+    };
 
-            <aside className="hidden md:flex w-64 bg-[#061a3a] p-5 flex-col gap-4 border-r border-slate-200 z-20 shadow-lg text-left print:hidden">
+    return (
+        <div className="min-h-screen bg-slate-50 text-slate-800 font-sans md:flex print:bg-white print:block">
+
+            {/* ── Sidebar ordinateur : sticky sous la navbar, toujours visible ── */}
+            <aside className={`hidden md:flex shrink-0 w-64 sticky ${NAV_TOP} self-start ${NAV_H_CALC} bg-[#061a3a] p-5 flex-col gap-4 border-r border-slate-200 z-20 shadow-lg text-left overflow-y-auto print:hidden`}>
                 <div className="flex items-center gap-3 px-2 pt-2">
                     <div className="w-9 h-9 rounded-xl bg-amber-500 flex items-center justify-center shadow-lg shadow-amber-500/20">
                         <span className="font-black text-white text-base">K</span>
@@ -799,233 +1059,192 @@ export default function DashboardClient() {
                 <nav className="flex flex-col gap-1.5 flex-1 mt-2">
                     <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Navigation</span>
                     {tabs.map(t => (
-                        <button key={t.id} onClick={() => setActiveTab(t.id)} className={text-left px-3.5 py-3 rounded-2xl text-xs font-bold transition-all flex items-center justify-between group ${activeTab === t.id ? 'bg-amber-50 border border-amber-200 text-[#061a3a] shadow-sm' : 'hover:bg-slate-50 text-slate-600 hover:text-[#061a3a] border border-transparent'}}>
-                            <div className="flex items-center gap-3 text-left">
-                                <span>{t.label}</span>
-                            </div>
+                        <button key={t.id} onClick={() => setActiveTab(t.id)} className={`text-left px-3.5 py-3 rounded-2xl text-xs font-bold transition-all flex items-center justify-between group ${activeTab === t.id ? 'bg-amber-50 border border-amber-200 text-[#061a3a] shadow-sm' : 'hover:bg-white/10 text-slate-300 hover:text-white border border-transparent'}`}>
+                            <span>{t.label}</span>
                             {t.badge > 0 && <span className="bg-amber-500 text-[#061a3a] text-[10px] px-2 py-0.5 rounded-full font-black">{t.badge}</span>}
                         </button>
                     ))}
-                    <button onClick={() => navigate('/historique-paiements')} className="text-left px-3.5 py-3 rounded-2xl text-xs font-bold transition-all flex items-center justify-between group hover:bg-white/[0.03] text-slate-500 hover:text-slate-700 border border-transparent">
-                        <div className="flex items-center gap-3 text-left"><span>Historique Paiements</span></div>
+                    <button onClick={() => navigate('/historique-paiements')} className="text-left px-3.5 py-3 rounded-2xl text-xs font-bold transition-all hover:bg-white/10 text-slate-300 hover:text-white border border-transparent">
+                        Historique Paiements
                     </button>
                 </nav>
             </aside>
 
-            <div className="md:hidden fixed top-0 inset-x-0 h-14 bg-[#061a3a] backdrop-blur-lg border-b border-slate-200 z-30 px-4 flex justify-between items-center print:hidden">
-                <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-amber-500 flex items-center justify-center font-black text-slate-500 text-xs">K</div>
-                    <span className="font-extrabold text-sm tracking-tight text-white">Kanari — Client</span>
+            <div className="flex-1 min-w-0">
+
+                {/* ── Menu mobile : barre d'onglets défilante, toujours visible sous la navbar ── */}
+                <div className={`md:hidden sticky ${NAV_TOP} z-30 bg-[#061a3a] border-b border-white/10 shadow-md print:hidden`}>
+                    <div className="flex items-center justify-between px-4 pt-2.5">
+                        <span className="text-[10px] uppercase font-bold tracking-widest text-amber-400">Espace Client</span>
+                        <button onClick={() => navigate('/')} className="px-3 py-1.5 rounded-lg bg-amber-500 text-[#061a3a] text-[11px] font-black">+ Demande</button>
+                    </div>
+                    <div className="flex gap-2 overflow-x-auto px-4 py-2.5">
+                        {tabs.map(t => (
+                            <button key={t.id} onClick={() => setActiveTab(t.id)}
+                                className={`shrink-0 px-3.5 py-2 rounded-full text-xs font-bold border transition ${activeTab === t.id ? 'bg-amber-500 border-amber-500 text-[#061a3a]' : 'bg-white/10 border-white/10 text-slate-200'}`}>
+                                {t.label}
+                                {t.badge > 0 && <span className={`ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-black ${activeTab === t.id ? 'bg-[#061a3a] text-amber-400' : 'bg-amber-500 text-[#061a3a]'}`}>{t.badge}</span>}
+                            </button>
+                        ))}
+                        <button onClick={() => navigate('/historique-paiements')} className="shrink-0 px-3.5 py-2 rounded-full text-xs font-bold border bg-white/10 border-white/10 text-slate-200">Historique</button>
+                    </div>
                 </div>
-                <button onClick={() => setMenuOuvert(!menuOuvert)} className="px-3 py-1.5 rounded-xl bg-white/10 text-white font-bold text-xs">{menuOuvert ? 'Fermer' : 'Menu'}</button>
-            </div>
 
-            {menuOuvert && (
-                <div className="md:hidden fixed inset-x-0 top-14 bottom-0 z-40 bg-[#061a3a] backdrop-blur-2xl border-b border-slate-200 p-6 space-y-2 overflow-y-auto print:hidden">
-                    <p className="text-xs font-bold text-amber-400 uppercase tracking-wider mb-3 text-left">Menu Principal</p>
-                    <button onClick={() => { navigate('/'); setMenuOuvert(false); }} className="w-full text-left px-4 py-3.5 rounded-2xl text-sm font-bold bg-amber-500 hover:bg-amber-600 text-[#061a3a] shadow-lg mb-2">
-                        + Nouvelle demande
-                    </button>
-                    {tabs.map(t => (
-                        <button key={t.id} onClick={() => { setActiveTab(t.id); setMenuOuvert(false); }} className={w-full text-left px-4 py-3.5 rounded-2xl text-sm font-bold flex items-center justify-between ${activeTab === t.id ? 'bg-amber-500 hover:bg-amber-600 text-[#061a3a] shadow-lg' : 'text-slate-600 bg-white'}}>
-                            <div className="flex items-center gap-3"><span>{t.label}</span></div>
-                            {t.badge > 0 && <span className="bg-amber-500 text-[#061a3a] text-xs px-2.5 py-0.5 rounded-full font-black">{t.badge}</span>}
-                        </button>
-                    ))}
-                    <button onClick={() => { navigate('/historique-paiements'); setMenuOuvert(false); }} className="w-full text-left px-4 py-3.5 rounded-2xl text-sm font-bold flex items-center gap-3 text-slate-600 bg-white">
-                        <span>Historique Paiements</span>
-                    </button>
-                </div>
-            )}
-
-            <main className="flex-1 p-6 md:p-10 overflow-y-auto mt-14 md:mt-0 max-w-6xl mx-auto z-10 space-y-8 print:hidden">
-                <header className="hidden md:flex items-center justify-between pb-4 border-b border-slate-200">
-                    <div className="text-left">
-                        <span className="text-xs font-bold uppercase tracking-widest text-amber-400">Espace Client</span>
-                        <h1 className="text-2xl font-black text-[#061a3a] mt-0.5">{tabs.find(t => t.id === activeTab)?.label}</h1>
-                    </div>
-                </header>
-
-                {missionsAValider.length > 0 && (
-                    <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-3xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                        <div className="flex items-center gap-3">
-                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                            <p className="text-sm font-bold text-emerald-300">
-                                {missionsAValider.length} intervention{missionsAValider.length > 1 ? 's' : ''} terminée{missionsAValider.length > 1 ? 's' : ''} en attente de votre validation.
-                            </p>
+                <main className="p-4 sm:p-6 md:p-10 max-w-6xl mx-auto space-y-8 print:hidden">
+                    <header className="hidden md:flex items-center justify-between pb-4 border-b border-slate-200">
+                        <div className="text-left">
+                            <span className="text-xs font-bold uppercase tracking-widest text-amber-400">Espace Client</span>
+                            <h1 className="text-2xl font-black text-[#061a3a] mt-0.5">{tabs.find(t => t.id === activeTab)?.label}</h1>
                         </div>
-                        <button onClick={() => setBonMission(missionsAValider[0])} className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black transition-all shrink-0">
-                            Voir le bon & valider
-                        </button>
-                    </div>
-                )}
+                    </header>
 
-                {pubAleatoire && (
-                    <div className={bg-gradient-to-r ${pubAleatoire.gradient} border ${pubAleatoire.border} rounded-3xl p-5 md:p-6 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-left}>
-                        <div className="space-y-1">
-                            <div className="flex items-center gap-2">
-                                <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[#061a3a] font-bold text-[10px] tracking-wider uppercase">{pubAleatoire.badge}</span>
-                                <h4 className="font-extrabold text-[#061a3a] text-base">{pubAleatoire.titre}</h4>
+                    {missionsAValider.length > 0 && (
+                        <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-3xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                            <div className="flex items-center gap-3">
+                                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                                <p className="text-sm font-bold text-emerald-700">
+                                    {missionsAValider.length} intervention{missionsAValider.length > 1 ? 's' : ''} terminée{missionsAValider.length > 1 ? 's' : ''} en attente de votre validation.
+                                </p>
                             </div>
-                            <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">{pubAleatoire.texte}</p>
+                            <button onClick={() => setBonMission(missionsAValider[0])} className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black transition-all shrink-0">
+                                Voir le bon & valider
+                            </button>
                         </div>
-                        <button onClick={() => navigate('/historique-paiements')} className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-500 text-xs font-bold transition-all border border-white/10 shrink-0">
-                            Voir mes paiements 
-                        </button>
-                    </div>
-                )}
+                    )}
 
-                {activeTab === 'overview' && (
-                    <div className="space-y-8 text-left">
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-                            <StatCard label="Demandes en cours" value={missionsActives.length} gradient="from-purple-500 to-indigo-500" />
-                            <StatCard label="Interventions validées" value={missionsTerminees.length} gradient="from-emerald-500 to-teal-500" />
-                            <StatCard label="Total dépensé" value={${totalDepense.toLocaleString()} FCFA} gradient="from-blue-500 to-cyan-500" />
-                        </div>
-
-                        <div className="space-y-4">
-                            <div className="flex justify-between items-center">
-                                <h3 className="font-extrabold text-lg text-[#061a3a]">Dernières missions en cours</h3>
-                                <button onClick={() => setActiveTab('missions')} className="text-xs text-purple-400 hover:underline font-bold">Voir tout ({missionsList.length})</button>
-                            </div>
-                            {missionsActives.length === 0 ? (
-                                <div className="bg-white border border-slate-200 rounded-3xl p-10 text-center space-y-3">
-                                    <p className="text-slate-500 text-sm">Aucune mission active pour le moment.</p>
-                                    <button onClick={() => navigate('/')} className="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-[#061a3a] rounded-xl text-xs font-bold">Créer une demande</button>
+                    {activeTab === 'overview' && pubAleatoire && (
+                        <div className={`bg-gradient-to-r ${pubAleatoire.gradient} border ${pubAleatoire.border} rounded-3xl p-5 md:p-6 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-left`}>
+                            <div className="space-y-1">
+                                <div className="flex items-center gap-2">
+                                    <span className="px-2.5 py-0.5 rounded-full bg-white/60 text-[#061a3a] font-bold text-[10px] tracking-wider uppercase">{pubAleatoire.badge}</span>
+                                    <h4 className="font-extrabold text-[#061a3a] text-base">{pubAleatoire.titre}</h4>
                                 </div>
-                            ) : (
-                                <div className="space-y-4">
-                                    {missionsActives.slice(0, 2).map(m => (
-                                        <div key={m?.id} className="bg-white border border-slate-200 rounded-3xl p-6 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                                            <div>
-                                                <div className="flex items-center gap-2 mb-1">
-                                                    <span className="text-xs font-bold text-purple-400">Mission #{m?.id}</span>
-                                                    <span>•</span>
-                                                    <span className="text-xs text-slate-500">{m?.service?.nom || m?.serviceNom || 'Service'}</span>
-                                                </div>
-                                                <h4 className="font-extrabold text-[#061a3a] text-lg">{m?.prestataire?.nomEntreprise || 'Recherche de prestataire...'}</h4>
-                                                {m?.statut === 'EN_COURS' && (m?.latitude || m?.latitudeClient || m?.prestataire?.latitude) && (
-                                                    <div className="mt-4 w-full sm:max-w-xl">
-                                                        <KanariGeoMap
-                                                            clientPosition={{ latitude: m?.latitudeClient ?? m?.latitude, longitude: m?.longitudeClient ?? m?.longitude }}
-                                                            providerPosition={{ latitude: m?.prestataire?.latitude ?? m?.fournisseurLatitude, longitude: m?.prestataire?.longitude ?? m?.fournisseurLongitude }}
-                                                            providerName={m?.prestataire?.nomEntreprise || 'Prestataire'}
-                                                            missionStatus={m?.statut}
-                                                            height={260}
-                                                        />
-                                                    </div>
-                                                )}
-                                            </div>
-                                            <div className="flex items-center gap-3">
-                                                <StatutBadge statut={m?.statut} />
-                                                <button onClick={() => setChatMission(m)} className="px-4 py-2 bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 font-bold text-xs rounded-xl border border-purple-500/20">Chat</button>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                )}
-
-                {activeTab === 'missions' && (
-                    <div className="space-y-6 text-left">
-                        <div className="flex justify-between items-center">
-                            <h3 className="font-extrabold text-xl text-[#061a3a]">Toutes mes réservations</h3>
-                            <button onClick={() => navigate('/')} className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-[#061a3a] rounded-xl text-xs font-bold">+ Nouvelle demande</button>
-                        </div>
-                        {missionsList.length === 0 ? (
-                            <div className="bg-white border border-slate-200 rounded-3xl p-12 text-center space-y-3">
-                                <p className="text-slate-500 text-sm">Vous n'avez pas encore effectué de réservation.</p>
+                                <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">{pubAleatoire.texte}</p>
                             </div>
-                        ) : (
+                            <button onClick={() => navigate('/historique-paiements')} className="px-5 py-2.5 rounded-xl bg-white/70 hover:bg-white text-slate-700 text-xs font-bold transition-all border border-slate-200 shrink-0">
+                                Voir mes paiements
+                            </button>
+                        </div>
+                    )}
+
+                    {activeTab === 'overview' && (
+                        <div className="space-y-8 text-left">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+                                <StatCard label="Demandes en cours" value={missionsActives.length} onClick={() => setActiveTab('missions')} />
+                                <StatCard label="Interventions validées" value={missionsTerminees.length} onClick={() => setActiveTab('recus')} />
+                                <StatCard label="Total dépensé" value={`${totalDepense.toLocaleString('fr-FR')} FCFA`} onClick={() => setActiveTab('paiements')} />
+                            </div>
+
                             <div className="space-y-4">
-                                {missionsList.map(m => (
-                                    <div key={m?.id} className="bg-white border border-slate-200 rounded-3xl p-6 space-y-4">
-                                        <div className="flex justify-between items-start">
-                                            <div>
-                                                {/* ✏️ MODIFIÉ : étiquette « Abonnement » */}
-                                                <span className="text-xs font-bold text-purple-400">#{m?.id} - {m?.service?.nom || m?.serviceNom || 'Service'}{m?.abonnementId && <span className="ml-2 px-2 py-0.5 rounded-md bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200 text-[10px]">Abonnement</span>}</span>
-                                                <h4 className="font-extrabold text-[#061a3a] text-lg mt-0.5">{m?.prestataire?.nomEntreprise || 'Prestataire en attente'}</h4>
-                                            </div>
-                                            <StatutBadge statut={m?.statut} />
-                                        </div>
-
-                                        {m?.statut === 'TERMINEE' && (
-                                            <button onClick={() => setBonMission(m)} className="w-full py-3 bg-gradient-to-r from-emerald-500 to-teal-600 text-slate-950 font-black rounded-xl text-xs shadow-lg transition-all">
-                                                Voir le bon d'intervention & valider
-                                            </button>
-                                        )}
-
-                                        {finance.missions[m?.id]?.etat === 'a_payer' && (
-                                            <button onClick={() => navigate('/paiement', { state: { reservationId: m.id } })} className="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-black rounded-xl text-xs shadow-lg transition-all">
-                                                Payer {fcfa(finance.missions[m.id].montant)}
-                                            </button>
-                                        )}
-
-                                        <div className="flex justify-between items-center text-xs text-slate-500 pt-2 border-t border-slate-200">
-                                            <span className="flex items-center gap-2 flex-wrap">{montantAffiche(m).libelle} : <strong className="text-[#061a3a]">{montantAffiche(m).texte}</strong>{finance.missions[m?.id] && !['sans_bon', 'annulee'].includes(finance.missions[m.id].etat) && <EtatPaiementBadge etat={finance.missions[m.id].etat} />}</span>
-                                            <div className="flex items-center gap-4">
-                                                {m?.statut === 'VALIDEE' && (
-                                                    <button onClick={() => setRemarqueMission(m)} className="text-amber-400 font-bold hover:underline">Laisser un avis</button>
-                                                )}
-                                                {m?.statut && !['EN_ATTENTE', 'ANNULEE'].includes(m?.statut) && (
-                                                    <button onClick={() => setChatMission(m)} className="text-purple-400 font-bold hover:underline">Ouvrir le chat</button>
-                                                )}
-                                            </div>
-                                        </div>
+                                <div className="flex justify-between items-center">
+                                    <h3 className="font-extrabold text-lg text-[#061a3a]">Dernières missions en cours</h3>
+                                    <button onClick={() => setActiveTab('missions')} className="text-xs text-purple-500 hover:underline font-bold">Voir tout ({missionsList.length})</button>
+                                </div>
+                                {missionsActives.length === 0 ? (
+                                    <div className="bg-white border border-slate-200 rounded-3xl p-10 text-center space-y-3">
+                                        <p className="text-slate-500 text-sm">Aucune mission active pour le moment.</p>
+                                        <button onClick={() => navigate('/')} className="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-[#061a3a] rounded-xl text-xs font-bold">Créer une demande</button>
                                     </div>
-                                ))}
+                                ) : (
+                                    <div className="space-y-4">
+                                        {missionsActives.slice(0, 2).map(m => {
+                                            const f = finance.missions[m?.id];
+                                            return (
+                                                <div key={m?.id} className="space-y-3">
+                                                    <MissionCardPremium
+                                                        m={m}
+                                                        montant={montantAffiche(m)}
+                                                        etatPaiement={f && !['sans_bon', 'annulee'].includes(f.etat) ? <EtatPaiementBadge etat={f.etat} /> : null}
+                                                        aPayer={f?.etat === 'a_payer'}
+                                                        onBon={() => setBonMission(m)}
+                                                        onChat={() => setChatMission(m)}
+                                                        onAvis={() => setRemarqueMission(m)}
+                                                        onPayer={() => navigate('/paiement', { state: { reservationId: m.id } })}
+                                                    />
+                                                    {m?.statut === 'EN_COURS' && (m?.latitude || m?.latitudeClient || m?.prestataire?.latitude) && (
+                                                        <div className="w-full sm:max-w-xl">
+                                                            <KanariGeoMap
+                                                                clientPosition={{ latitude: m?.latitudeClient ?? m?.latitude, longitude: m?.longitudeClient ?? m?.longitude }}
+                                                                providerPosition={{ latitude: m?.prestataire?.latitude ?? m?.fournisseurLatitude, longitude: m?.prestataire?.longitude ?? m?.fournisseurLongitude }}
+                                                                providerName={m?.prestataire?.nomEntreprise || 'Prestataire'}
+                                                                missionStatus={m?.statut}
+                                                                height={260}
+                                                            />
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
                             </div>
-                        )}
-                    </div>
-                )}
-
-                {activeTab === 'offres' && (
-                    <OngletOffresRecues
-                        missions={missionsList}
-                        token={token}
-                        onDevisAccepte={() => chargerDashboard(true)}
-                    />
-                )}
-
-                {/* ➕ AJOUT : onglet abonnements */}
-                {activeTab === 'abonnements' && <MesAbonnements />}
-
-                {activeTab === 'commandes' && <OngletCommandesClient navigate={navigate} />}
-
-                {activeTab === 'portefeuille' && (
-                    <section className="space-y-6 text-left">
-                        <div className="bg-white p-6 rounded-3xl border border-slate-200">
-                            <h2 className="text-2xl font-black text-[#061a3a]">Mon Portefeuille</h2>
-                            <p className="text-slate-500 text-xs mt-1">Déposez, payez en un clic, retirez vos récompenses</p>
                         </div>
-                        <MonPortefeuille />
-                    </section>
-                )}
+                    )}
 
-                {activeTab === 'recus' && (
-                    <OngletRecus missions={missionsList} token={token} finance={finance.missions} />
-                )}
+                    {activeTab === 'missions' && (
+                        <MissionsGestion
+                            {...gestionProps}
+                            missions={missionsList}
+                            titre="Toutes mes réservations"
+                            sousTitre="Suivez chaque demande, de l'enregistrement jusqu'à la validation."
+                        />
+                    )}
 
-                {activeTab === 'paiements' && (
-                    <OngletPaiementsClient
-                        missions={missionsList}
-                        finance={finance}
-                        navigate={navigate}
-                        onValiderBon={(id) => { const m = missionsList.find(x => x.id === id); if (m) setBonMission(m); }}
-                        onRefresh={() => chargerDashboard(true)}
-                    />
-                )}
+                    {activeTab === 'interventions' && (
+                        <MissionsGestion
+                            {...gestionProps}
+                            missions={missionsList}
+                            restreintA={STATUTS_INTERVENTIONS}
+                            titre="Mes interventions"
+                            sousTitre="Les interventions confirmées, en cours ou terminées à valider."
+                        />
+                    )}
 
-                {activeTab === 'profil' && (
-                    <OngletProfilClient currentUser={currentUser} onProfilMisAJour={handleProfilMisAJour} />
-                )}
-            </main>
+                    {activeTab === 'offres' && (
+                        <OngletOffresRecues
+                            missions={missionsList}
+                            token={token}
+                            onDevisAccepte={() => chargerDashboard(true)}
+                        />
+                    )}
+
+                    {activeTab === 'abonnements' && <MesAbonnements />}
+
+                    {activeTab === 'commandes' && <OngletCommandesClient navigate={navigate} />}
+
+                    {activeTab === 'portefeuille' && (
+                        <section className="space-y-6 text-left">
+                            <div className="bg-white p-6 rounded-3xl border border-slate-200">
+                                <h2 className="text-2xl font-black text-[#061a3a]">Mon Portefeuille</h2>
+                                <p className="text-slate-500 text-xs mt-1">Déposez, payez en un clic, retirez vos récompenses</p>
+                            </div>
+                            <MonPortefeuille />
+                        </section>
+                    )}
+
+                    {activeTab === 'recus' && (
+                        <OngletRecus missions={missionsList} token={token} finance={finance.missions} />
+                    )}
+
+                    {activeTab === 'paiements' && (
+                        <OngletPaiementsClient
+                            missions={missionsList}
+                            finance={finance}
+                            navigate={navigate}
+                            onValiderBon={(id) => { const m = missionsList.find(x => x.id === id); if (m) setBonMission(m); }}
+                            onRefresh={() => chargerDashboard(true)}
+                        />
+                    )}
+
+                    {activeTab === 'profil' && (
+                        <OngletProfilClient currentUser={currentUser} onProfilMisAJour={handleProfilMisAJour} />
+                    )}
+                </main>
+            </div>
 
             {chatMission && <ChatModal mission={chatMission} userId={currentUser?.id} token={token} onClose={() => setChatMission(null)} />}
             {remarqueMission && <RemarqueModal mission={remarqueMission} token={token} onClose={() => setRemarqueMission(null)} onSaved={handleRemarqueSaved} />}
             {bonMission && <BonAValiderModal mission={bonMission} token={token} onClose={() => setBonMission(null)} onValide={handleBonValide} />}
         </div>
     );
-} 
+}

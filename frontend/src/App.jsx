@@ -1,12 +1,12 @@
 // ============================================================
-// Fichier : frontend/src/App.jsx — Complet, sans doublon & Cache maîtrisé
+// Fichier : frontend/src/App.jsx — Design Premium & Cohérent
 // ============================================================
 
 import React, { useState, useEffect } from 'react';
 import { Routes, Route, Navigate, NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
 import {
   Home, Briefcase, ShoppingBag, ShoppingCart, User, LogIn, LogOut,
-  Menu, X, Download
+  Menu, X, Download, ShieldCheck
 } from 'lucide-react';
 
 // Providers & Contexts
@@ -47,14 +47,7 @@ import DashboardClient from './pages/DashboardClient';
 import DashboardFournisseur from './pages/DashboardFournisseur';
 import DashboardAdmin from './pages/AdminDashboard';
 import HistoriquePaiements from './pages/HistoriquePaiements';
-
-let FicheUtilisateur360 = null;
-try {
-  // eslint-disable-next-line global-require
-  FicheUtilisateur360 = require('./components/admin/FicheUtilisateur360').default;
-} catch {
-  FicheUtilisateur360 = null;
-}
+import FicheUtilisateur360 from './components/admin/FicheUtilisateur360';
 
 function hasAdminPrivileges(user) {
   if (!user) return false;
@@ -128,8 +121,11 @@ function AdminRouteGuard({ children }) {
 
   if (auth.loading) {
     return (
-      <div className="flex min-h-[50vh] items-center justify-center text-sm font-bold text-slate-600">
-        Vérification des habilitations...
+      <div className="flex min-h-[50vh] items-center justify-center px-4">
+        <div className="inline-flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 text-sm font-bold text-[#061A3A] shadow-sm">
+          <span className="h-2.5 w-2.5 animate-ping rounded-full bg-[#F2B632]" />
+          Vérification des habilitations...
+        </div>
       </div>
     );
   }
@@ -165,9 +161,9 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
   };
 
   const navLinkClass = ({ isActive }) =>
-    `inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-bold transition-all ${
+    `inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition-all duration-150 ${
       isActive
-        ? 'bg-[#F2B632] text-[#061A3A] shadow-sm'
+        ? 'bg-[#F2B632] text-[#061A3A] font-extrabold shadow-sm shadow-amber-500/20'
         : 'text-slate-200 hover:bg-white/10 hover:text-white'
     }`;
 
@@ -178,23 +174,25 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
     : 'Mon Espace';
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#061A3A]/95 backdrop-blur-md">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6 lg:px-8">
-        <Link to="/" className="flex shrink-0 items-center gap-2">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F2B632] font-black text-[#061A3A] shadow">
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#061A3A]/95 text-white shadow-md shadow-[#061A3A]/15 backdrop-blur-md">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+        {/* Marque */}
+        <Link to="/" className="group flex shrink-0 items-center gap-2.5">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#F2B632] to-[#d99b16] text-base font-black text-[#061A3A] shadow-sm transition-transform duration-150 group-hover:scale-105">
             K
           </span>
           <div className="leading-tight">
             <span className="block text-sm font-black tracking-wide text-white sm:text-base">
               KANARI <span className="text-[#F2B632]">SERVICE</span>
             </span>
-            <span className="hidden text-[10px] font-medium text-blue-200 sm:block">
-              Niamey • Services & Boutique
+            <span className="hidden text-[11px] font-medium text-blue-200/80 sm:block">
+              Niamey • Services &amp; Boutique
             </span>
           </div>
         </Link>
 
-        <nav className="hidden items-center gap-1.5 lg:flex" aria-label="Navigation principale">
+        {/* Navigation principale (Desktop) */}
+        <nav className="hidden items-center gap-1 lg:flex" aria-label="Navigation principale">
           <NavLink to="/" end className={navLinkClass}>
             <Home size={16} /> Accueil
           </NavLink>
@@ -209,28 +207,33 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
           </NavLink>
         </nav>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        {/* Actions à droite */}
+        <div className="flex shrink-0 items-center gap-2">
           <Link
             to="/panier"
-            className="relative inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-2.5 py-2 text-xs font-bold text-white transition hover:border-[#F2B632] hover:bg-white/15 sm:px-3 sm:text-sm"
+            className="relative inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 text-xs font-bold text-white transition hover:border-[#F2B632]/60 hover:bg-white/10 sm:text-sm"
             aria-label="Voir le panier"
           >
             <ShoppingCart size={17} className="text-[#F2B632]" />
-            <span className="hidden xl:inline">Panier</span>
+            <span className="hidden md:inline">Panier</span>
             {nbArticles > 0 && (
-              <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#F2B632] px-1.5 text-[11px] font-black text-[#061A3A]">
+              <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#F2B632] px-1.5 text-[11px] font-black text-[#061A3A]">
                 {nbArticles}
               </span>
             )}
           </Link>
 
           {isAuthenticated ? (
-            <>
+            <div className="hidden items-center gap-2 sm:flex">
               <Link
                 to={dashboardPath}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#123D72] px-2.5 py-2 text-xs font-extrabold text-white transition hover:bg-[#1a5299] sm:px-3 sm:text-sm"
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#123D72] px-3.5 text-xs font-extrabold text-white ring-1 ring-white/15 transition hover:bg-[#194f91] sm:text-sm"
               >
-                <User size={16} className="text-[#F2B632]" />
+                {isAdmin ? (
+                  <ShieldCheck size={16} className="text-[#F2B632]" />
+                ) : (
+                  <User size={16} className="text-[#F2B632]" />
+                )}
                 <span>{isAdmin ? `Admin • ${displayName}` : displayName}</span>
               </Link>
 
@@ -238,23 +241,23 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
                 type="button"
                 onClick={handleLogout}
                 title="Se déconnecter"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/50 bg-rose-600 px-2.5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-rose-700 sm:px-3 sm:text-sm"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 text-xs font-bold text-slate-200 transition hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-rose-200"
               >
-                <LogOut size={16} />
-                <span>Déconnexion</span>
+                <LogOut size={15} />
+                <span className="hidden xl:inline">Déconnexion</span>
               </button>
-            </>
+            </div>
           ) : (
             <Link
               to="/login"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#F2B632] px-3 py-2 text-xs font-extrabold text-[#061A3A] shadow-sm transition hover:bg-[#E5A91F] sm:px-3.5 sm:text-sm"
+              className="hidden h-10 items-center gap-2 rounded-xl bg-[#F2B632] px-4 text-xs font-extrabold text-[#061A3A] shadow-sm transition hover:bg-[#e5a91f] sm:inline-flex sm:text-sm"
             >
               <LogIn size={16} />
               <span>Connexion</span>
             </Link>
           )}
 
-          <div className="hidden xl:block">
+          <div className="hidden xl:flex xl:items-center">
             <AutoTranslator />
           </div>
 
@@ -262,7 +265,7 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
             <button
               type="button"
               onClick={onInstallApp}
-              className="hidden items-center gap-1.5 rounded-xl border border-[#F2B632]/50 bg-[#F2B632]/15 px-3 py-2 text-xs font-extrabold text-[#F2B632] transition hover:bg-[#F2B632]/25 2xl:inline-flex"
+              className="hidden h-10 items-center gap-1.5 rounded-xl border border-[#F2B632]/40 bg-[#F2B632]/10 px-3 text-xs font-extrabold text-[#F2B632] transition hover:bg-[#F2B632]/20 2xl:inline-flex"
             >
               <Download size={14} /> Installer
             </button>
@@ -271,17 +274,19 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
           <button
             type="button"
             onClick={() => setMobileMenuOpen(prev => !prev)}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-white lg:hidden"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-white transition hover:bg-white/10 lg:hidden"
             aria-label="Ouvrir le menu"
+            aria-expanded={mobileMenuOpen}
           >
             {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
           </button>
         </div>
       </div>
 
+      {/* Menu Mobile / Tablette */}
       {mobileMenuOpen && (
-        <div className="border-t border-white/10 bg-[#061A3A] px-4 py-4 lg:hidden">
-          <div className="flex flex-col gap-2">
+        <div className="border-t border-white/10 bg-[#061A3A] px-4 py-4 shadow-xl lg:hidden">
+          <div className="mx-auto flex max-w-3xl flex-col gap-1.5">
             <NavLink to="/" end className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
               <Home size={17} /> Accueil
             </NavLink>
@@ -295,21 +300,21 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
               À propos
             </NavLink>
 
-            <div className="my-1 flex flex-col gap-2 border-t border-white/10 pt-3">
+            <div className="my-2 flex flex-col gap-2 border-t border-white/10 pt-3">
               {isAuthenticated ? (
                 <>
                   <Link
                     to={dashboardPath}
                     onClick={() => setMobileMenuOpen(false)}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#123D72] px-4 py-2.5 text-sm font-black text-white"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#123D72] px-4 py-2.5 text-sm font-extrabold text-white ring-1 ring-white/15"
                   >
                     <User size={17} className="text-[#F2B632]" />
-                    {isAdmin ? 'Accéder à l’espace Admin' : 'Accéder à mon espace'}
+                    {isAdmin ? `Espace Admin • ${displayName}` : `Mon Espace • ${displayName}`}
                   </Link>
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-black text-white"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-400/30 bg-rose-500/15 px-4 py-2.5 text-sm font-bold text-rose-200 transition hover:bg-rose-500/25"
                   >
                     <LogOut size={17} />
                     Se déconnecter
@@ -327,8 +332,20 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
               )}
             </div>
 
-            <div className="pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <AutoTranslator />
+              {showInstallBtn && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onInstallApp();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#F2B632]/40 bg-[#F2B632]/10 px-3 py-2 text-xs font-extrabold text-[#F2B632]"
+                >
+                  <Download size={14} /> Installer l&apos;application
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -381,85 +398,85 @@ export default function App() {
     }
   };
 
-  const fiche360Element = FicheUtilisateur360 ? <FicheUtilisateur360 /> : <DashboardAdmin />;
-
   return (
     <AuthProvider>
       <PanierProvider>
         <NavigationProvider>
-          <div className="relative min-h-screen bg-[#F4F6F9] font-sans text-slate-900">
+          <div className="min-h-screen bg-[#F4F6F9] font-sans text-slate-900 antialiased selection:bg-[#F2B632]/30 selection:text-[#061A3A]">
             <PremiumNavbar showInstallBtn={showInstallBtn} onInstallApp={handleInstallApp} />
             <GlobalLocationBar />
             <NotificationsInit />
 
-            <Routes>
-              <Route path="/" element={<Accueil />} />
-              <Route path="/a-propos" element={<AProposPage />} />
+            <main className="mx-auto w-full max-w-7xl px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
+              <Routes>
+                <Route path="/" element={<Accueil />} />
+                <Route path="/a-propos" element={<AProposPage />} />
 
-              <Route path="/selection" element={<ServiceSelectionPage />} />
-              <Route path="/service/:id" element={<ServiceDetailPage />} />
-              <Route path="/produits" element={<VoirProduits />} />
-              <Route path="/produits/:fournisseurId" element={<ProduitsParFournisseur />} />
-              <Route path="/produits/service/:serviceId" element={<ProduitsParService />} />
-              <Route path="/fournisseur-profil/:id?" element={<FournisseurProfilePage />} />
+                <Route path="/selection" element={<ServiceSelectionPage />} />
+                <Route path="/service/:id" element={<ServiceDetailPage />} />
+                <Route path="/produits" element={<VoirProduits />} />
+                <Route path="/produits/:fournisseurId" element={<ProduitsParFournisseur />} />
+                <Route path="/produits/service/:serviceId" element={<ProduitsParService />} />
+                <Route path="/fournisseur-profil/:id?" element={<FournisseurProfilePage />} />
 
-              <Route path="/panier" element={<PanierPage />} />
-              <Route path="/reservation" element={<ReservationPage />} />
-              <Route path="/paiement" element={<PaiementPage />} />
-              <Route path="/suivi-commande/:missionId" element={<OrderTracking />} />
+                <Route path="/panier" element={<PanierPage />} />
+                <Route path="/reservation" element={<ReservationPage />} />
+                <Route path="/paiement" element={<PaiementPage />} />
+                <Route path="/suivi-commande/:missionId" element={<OrderTracking />} />
 
-              <Route path="/login" element={<Login />} />
-              <Route path="/register" element={<Register />} />
-              <Route path="/register-utilisateur" element={<RegisterUtilisateur />} />
-              <Route path="/register-prestataire" element={<RegisterPrestataire />} />
+                <Route path="/login" element={<Login />} />
+                <Route path="/register" element={<Register />} />
+                <Route path="/register-utilisateur" element={<RegisterUtilisateur />} />
+                <Route path="/register-prestataire" element={<RegisterPrestataire />} />
 
-              <Route
-                path="/dashboard-client"
-                element={
-                  <ProtectedRoute role="client">
-                    <DashboardClient />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/historique-paiements"
-                element={
-                  <ProtectedRoute role="client">
-                    <HistoriquePaiements />
-                  </ProtectedRoute>
-                }
-              />
-              <Route path="/dashboard/client" element={<Navigate to="/dashboard-client" replace />} />
+                <Route
+                  path="/dashboard-client"
+                  element={
+                    <ProtectedRoute role="client">
+                      <DashboardClient />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/historique-paiements"
+                  element={
+                    <ProtectedRoute role="client">
+                      <HistoriquePaiements />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route path="/dashboard/client" element={<Navigate to="/dashboard-client" replace />} />
 
-              <Route
-                path="/dashboard-fournisseur"
-                element={
-                  <ProtectedRoute role="fournisseur">
-                    <DashboardFournisseur />
-                  </ProtectedRoute>
-                }
-              />
-              <Route path="/dashboard/fournisseur" element={<Navigate to="/dashboard-fournisseur" replace />} />
+                <Route
+                  path="/dashboard-fournisseur"
+                  element={
+                    <ProtectedRoute role="fournisseur">
+                      <DashboardFournisseur />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route path="/dashboard/fournisseur" element={<Navigate to="/dashboard-fournisseur" replace />} />
 
-              <Route
-                path="/admin"
-                element={
-                  <AdminRouteGuard>
-                    <DashboardAdmin />
-                  </AdminRouteGuard>
-                }
-              />
-              <Route
-                path="/admin/utilisateurs/:id/360"
-                element={
-                  <AdminRouteGuard>
-                    {fiche360Element}
-                  </AdminRouteGuard>
-                }
-              />
+                <Route
+                  path="/admin"
+                  element={
+                    <AdminRouteGuard>
+                      <DashboardAdmin />
+                    </AdminRouteGuard>
+                  }
+                />
+                <Route
+                  path="/admin/utilisateurs/:id/360"
+                  element={
+                    <AdminRouteGuard>
+                      <FicheUtilisateur360 />
+                    </AdminRouteGuard>
+                  }
+                />
 
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </main>
           </div>
         </NavigationProvider>
       </PanierProvider>
