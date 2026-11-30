@@ -13,42 +13,112 @@ import {
 } from 'lucide-react';
 import { getStatutMeta } from '../constants/statuts';
 
-const API_BASE_URL =
+const API_BASE_URL = (
     (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) ||
-    process.env.REACT_APP_API_URL ||
-    '';
+    (typeof process !== 'undefined' && process.env?.REACT_APP_API_URL) ||
+    ''
+).replace(/\/+$/, '');
 
-function construireUrlFichier(chemin) {
-    if (!chemin || typeof chemin !== 'string') return null;
-    if (chemin.startsWith('http://') || chemin.startsWith('https://')) return chemin;
-    const propre = chemin.replace(/\\/g, '/').replace(/^\/+/, '');
-    const routeFichier = propre.startsWith('uploads/') ? `/${propre}` : `/uploads/${propre}`;
-    return `${API_BASE_URL}${routeFichier}`;
+function extraireValeurFichier(item) {
+    if (!item) return null;
+    if (typeof item === 'string') return item.trim() || null;
+    if (typeof item === 'object') {
+        const candidat =
+            item.url ||
+            item.chemin ||
+            item.path ||
+            item.src ||
+            item.fichier ||
+            item.filename ||
+            item.name ||
+            null;
+        return typeof candidat === 'string' && candidat.trim() ? candidat.trim() : null;
+    }
+    return null;
+}
+
+function construireUrlFichier(element) {
+    const chemin = extraireValeurFichier(element);
+    if (!chemin) return null;
+
+    if (
+        chemin.startsWith('http://') ||
+        chemin.startsWith('https://') ||
+        chemin.startsWith('blob:') ||
+        chemin.startsWith('data:')
+    ) {
+        return chemin;
+    }
+
+    const propre = chemin
+        .replace(/\\/g, '/')
+        .replace(/^\.\/+/, '')
+        .replace(/^\/+/, '');
+
+    const routeFichier = propre.startsWith('uploads/')
+        ? `/${propre}`
+        : `/uploads/${propre}`;
+
+    const base = API_BASE_URL || (typeof window !== 'undefined' ? window.location.origin : '');
+    return `${base}${routeFichier}`;
 }
 
 function extrairePiecesJointes(reservation) {
+    const photos = [];
+    const documents = [];
+    let vocal = null;
+
+    const ajouterPhotos = (arr) => {
+        if (Array.isArray(arr)) photos.push(...arr);
+        else if (arr) photos.push(arr);
+    };
+
+    const ajouterDocuments = (arr) => {
+        if (Array.isArray(arr)) documents.push(...arr);
+        else if (arr) documents.push(arr);
+    };
+
+    const definirVocal = (val) => {
+        if (!vocal && val) vocal = val;
+    };
+
+    // 1. Depuis reservation.piecesJointes
     if (reservation?.piecesJointes && typeof reservation.piecesJointes === 'object') {
-        return {
-            photos: Array.isArray(reservation.piecesJointes.photos) ? reservation.piecesJointes.photos : [],
-            documents: Array.isArray(reservation.piecesJointes.documents) ? reservation.piecesJointes.documents : [],
-            vocal: reservation.piecesJointes.vocal || null,
-        };
+        ajouterPhotos(reservation.piecesJointes.photos);
+        ajouterDocuments(reservation.piecesJointes.documents);
+        definirVocal(reservation.piecesJointes.vocal);
     }
 
+    // 2. Depuis la racine de reservation (si présent)
+    ajouterPhotos(reservation?.photos);
+    ajouterDocuments(reservation?.documents);
+    definirVocal(reservation?.vocal);
+
+    // 3. Depuis reservation.services (objet ou tableau)
     let srv = reservation?.services;
     if (typeof srv === 'string') {
         try {
             srv = JSON.parse(srv);
         } catch (_) {
-            srv = {};
+            srv = null;
         }
     }
-    const obj = srv && typeof srv === 'object' ? srv : {};
-    return {
-        photos: Array.isArray(obj.photos) ? obj.photos : [],
-        documents: Array.isArray(obj.documents) ? obj.documents : [],
-        vocal: obj.vocal || null,
-    };
+
+    if (Array.isArray(srv)) {
+        srv.forEach((item) => {
+            if (item && typeof item === 'object') {
+                ajouterPhotos(item.photos);
+                ajouterDocuments(item.documents);
+                definirVocal(item.vocal);
+            }
+        });
+    } else if (srv && typeof srv === 'object') {
+        ajouterPhotos(srv.photos);
+        ajouterDocuments(srv.documents);
+        definirVocal(srv.vocal);
+    }
+
+    return { photos, documents, vocal };
 }
 
 export default function MissionDetailsModal({ reservation, onClose, onRefresh }) {
@@ -193,8 +263,16 @@ export default function MissionDetailsModal({ reservation, onClose, onRefresh })
 
     const pieces = extrairePiecesJointes(reservation);
     const vocalSrc = construireUrlFichier(pieces.vocal);
-    const photosUrls = pieces.photos.map(construireUrlFichier).filter(Boolean);
-    const documentsUrls = pieces.documents.map(construireUrlFichier).filter(Boolean);
+    const photosItems = pieces.photos
+        .map((item, idx) => ({ url: construireUrlFichier(item), index: idx }))
+        .filter((x) => Boolean(x.url));
+    const documentsItems = pieces.documents
+        .map((item, idx) => ({
+            url: construireUrlFichier(item),
+            nom: (typeof item === 'object' && (item?.nom || item?.name || item?.filename)) || `Document #${idx + 1}`,
+            index: idx
+        }))
+        .filter((x) => Boolean(x.url));
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
@@ -290,51 +368,58 @@ export default function MissionDetailsModal({ reservation, onClose, onRefresh })
                             <p className="text-xs text-slate-500">Aucun message vocal joint.</p>
                         )}
 
-                        {photosUrls.length > 0 && (
+                        {photosItems.length > 0 ? (
                             <div className="space-y-2">
                                 <p className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                                    <ImageIcon size={14} className="text-indigo-400" /> Photos ({photosUrls.length})
+                                    <ImageIcon size={14} className="text-indigo-400" /> Photos ({photosItems.length})
                                 </p>
                                 <div className="grid grid-cols-3 gap-2.5">
-                                    {photosUrls.map((url, idx) => (
+                                    {photosItems.map((photo) => (
                                         <a
-                                            key={idx}
-                                            href={url}
+                                            key={photo.index}
+                                            href={photo.url}
                                             target="_blank"
                                             rel="noreferrer"
                                             className="group block rounded-xl overflow-hidden border border-slate-800 bg-[#070b12] aspect-square"
                                         >
                                             <img
-                                                src={url}
-                                                alt={`Photo ${idx + 1}`}
+                                                src={photo.url}
+                                                alt={`Photo ${photo.index + 1}`}
+                                                onError={(e) => {
+                                                    e.currentTarget.style.display = 'none';
+                                                }}
                                                 className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                                             />
                                         </a>
                                     ))}
                                 </div>
                             </div>
+                        ) : (
+                            <p className="text-xs text-slate-500">Aucune photo jointe.</p>
                         )}
 
-                        {documentsUrls.length > 0 && (
+                        {documentsItems.length > 0 ? (
                             <div className="space-y-2">
                                 <p className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                                    <FileText size={14} className="text-[#F2B632]" /> Documents ({documentsUrls.length})
+                                    <FileText size={14} className="text-[#F2B632]" /> Documents ({documentsItems.length})
                                 </p>
                                 <div className="space-y-1.5">
-                                    {documentsUrls.map((url, idx) => (
+                                    {documentsItems.map((doc) => (
                                         <a
-                                            key={idx}
-                                            href={url}
+                                            key={doc.index}
+                                            href={doc.url}
                                             target="_blank"
                                             rel="noreferrer"
                                             className="flex items-center justify-between bg-[#070b12] hover:bg-indigo-950/40 px-3 py-2 rounded-xl border border-slate-800 text-xs text-indigo-200 font-semibold transition"
                                         >
-                                            <span className="truncate">Document #{idx + 1}</span>
+                                            <span className="truncate">{doc.nom}</span>
                                             <span className="text-[#F2B632] font-bold ml-2 shrink-0">Télécharger →</span>
                                         </a>
                                     ))}
                                 </div>
                             </div>
+                        ) : (
+                            <p className="text-xs text-slate-500">Aucun document joint.</p>
                         )}
                     </div>
                 </div>
