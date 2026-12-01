@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getDashboardFournisseur, getProduitsFournisseur, deleteProduit, addProduit } from '../util/api';
 import { useNotification } from '../context/NotificationContext.jsx';
@@ -9,22 +9,83 @@ import BonInterventionPrint from '../components/BonInterventionPrint';
 
 const API = import.meta.env.VITE_API_URL;
 
+// Hauteur de la PremiumNavbar (sticky top-0 dans App.jsx). Ajustez si besoin : 'top-16' = 4rem.
+const NAV_TOP = 'top-16';
+const NAV_H_CALC = 'md:h-[calc(100vh-4rem)]';
+
 function StatutBadge({ statut }) {
     const s = STATUT[statut] || { ...STATUT_FALLBACK, label: statut || 'Inconnu' };
     return (
-        <span className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wide border ${s.bg} ${s.text} ${s.border} backdrop-blur-md shadow-sm transition-all`}>
+        <span className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold tracking-wide border whitespace-nowrap ${s.bg} ${s.text} ${s.border} backdrop-blur-md shadow-sm transition-all`}>
             <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} />
             {s.label}
         </span>
     );
 }
 
-function StatCard({ label, value, gradient }) {
+function StatCard({ label, value, gradient, onClick }) {
+    const Tag = onClick ? 'button' : 'div';
     return (
-        <div className="relative overflow-hidden bg-white hover:bg-slate-50 p-6 rounded-2xl border border-slate-200 hover:border-slate-200 transition-all duration-300 group shadow-xl">
+        <Tag onClick={onClick} className="relative overflow-hidden bg-white hover:bg-slate-50 p-6 rounded-2xl border border-slate-200 hover:border-amber-200 transition-all duration-300 group shadow-xl text-left w-full">
             <div className={`absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r ${gradient} opacity-60 group-hover:opacity-100 transition-opacity`} />
             <span className="text-xs font-medium uppercase tracking-wider text-slate-500 group-hover:text-slate-600 transition-colors block mb-2">{label}</span>
             <p className="text-3xl font-extrabold tracking-tight text-[#061a3a]">{value ?? '—'}</p>
+        </Tag>
+    );
+}
+
+// ════════════════════════════════════════════════════════════════
+// ➕ PIÈCES JOINTES DU CLIENT (photos, documents, vocal)
+// Les fichiers sont enregistrés dans le champ JSON "services" de la réservation.
+// ════════════════════════════════════════════════════════════════
+const urlFichier = (p) => (!p ? '' : /^https?:\/\//.test(p) ? p : `${API}/${String(p).replace(/^\/+/, '')}`);
+
+function lireServices(services) {
+    if (!services) return {};
+    if (typeof services === 'string') { try { return JSON.parse(services) || {}; } catch { return {}; } }
+    return Array.isArray(services) ? {} : services;
+}
+
+function PiecesJointes({ services }) {
+    const s = lireServices(services);
+    const photos = Array.isArray(s.photos) ? s.photos.filter(Boolean) : [];
+    const documents = Array.isArray(s.documents) ? s.documents.filter(Boolean) : [];
+    const vocal = s.vocal || null;
+    if (!photos.length && !documents.length && !vocal) return null;
+
+    return (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+            <span className="text-slate-500 text-xs font-bold uppercase tracking-wider">Pièces jointes du client</span>
+            {vocal && (
+                <div>
+                    <p className="text-[11px] font-bold text-slate-500 mb-1">Message vocal</p>
+                    <audio controls preload="none" src={urlFichier(vocal)} className="w-full h-10" />
+                </div>
+            )}
+            {photos.length > 0 && (
+                <div>
+                    <p className="text-[11px] font-bold text-slate-500 mb-1">Photos ({photos.length})</p>
+                    <div className="flex flex-wrap gap-2">
+                        {photos.map((p, i) => (
+                            <a key={`${p}-${i}`} href={urlFichier(p)} target="_blank" rel="noreferrer" className="block w-20 h-20 rounded-xl overflow-hidden border border-slate-200 hover:border-amber-400 transition">
+                                <img src={urlFichier(p)} alt={`Photo ${i + 1}`} loading="lazy" className="w-full h-full object-cover" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
+                            </a>
+                        ))}
+                    </div>
+                </div>
+            )}
+            {documents.length > 0 && (
+                <div>
+                    <p className="text-[11px] font-bold text-slate-500 mb-1">Documents ({documents.length})</p>
+                    <ul className="space-y-1">
+                        {documents.map((d, i) => (
+                            <li key={`${d}-${i}`}>
+                                <a href={urlFichier(d)} target="_blank" rel="noreferrer" className="text-xs font-bold text-amber-700 hover:underline">Ouvrir le document {i + 1}</a>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
         </div>
     );
 }
@@ -741,9 +802,11 @@ function OngletDevis({ token }) {
                                 {(res.description || res.besoin) && (
                                     <div className="bg-amber-50 rounded-2xl p-4 border border-amber-200">
                                         <span className="text-amber-600 text-xs font-bold uppercase tracking-wider">Détail du besoin</span>
-                                        <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">{res.description || res.besoin}</p>
+                                        <p className="text-sm text-slate-600 mt-1.5 leading-relaxed whitespace-pre-line">{res.description || res.besoin}</p>
                                     </div>
                                 )}
+
+                                <PiecesJointes services={res.services} />
 
                                 {dejaEnvoye ? (
                                     <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-3">
@@ -867,6 +930,242 @@ function OngletDevis({ token }) {
 }
 
 // ════════════════════════════════════════════════════════════════
+// ➕ MISSIONS PREMIUM : carte avec suivi d'étapes + page de gestion
+// ════════════════════════════════════════════════════════════════
+const ETAPES_FOURNISSEUR = ['Reçue', 'Validation admin', 'Confirmée', 'En cours', 'Bon envoyé', 'Validée'];
+const ETAPE_INDEX_F = {
+    EN_ATTENTE: 0, ASSIGNEE: 0, EN_VALIDATION_ADMIN: 1, ACCEPTEE: 2,
+    EN_PREPARATION: 3, EN_COURS: 3, TERMINEE: 4, VALIDEE: 5
+};
+
+const FILTRES_F = [
+    { id: 'tous', label: 'Toutes', test: () => true },
+    { id: 'traiter', label: 'À traiter', test: m => ['EN_ATTENTE', 'ASSIGNEE'].includes(m?.statut) },
+    { id: 'cours', label: 'En cours', test: m => ['EN_VALIDATION_ADMIN', 'ACCEPTEE', 'EN_PREPARATION', 'EN_COURS'].includes(m?.statut) },
+    { id: 'client', label: 'Attente client', test: m => m?.statut === 'TERMINEE' },
+    { id: 'terminees', label: 'Terminées', test: m => m?.statut === 'VALIDEE' },
+    { id: 'annulees', label: 'Annulées', test: m => m?.statut === 'ANNULEE' },
+];
+
+function MissionCardFournisseur({ mission, actionLoad, onAccepter, onRefuser, onDemarrer, onBon, onMateriel, onChat }) {
+    const [ouvert, setOuvert] = useState(false);
+    const annulee = mission.statut === 'ANNULEE';
+    const idx = ETAPE_INDEX_F[mission.statut] ?? 0;
+    const nomService = mission.serviceNom || mission.service?.nom || 'Prestation de service';
+    const nomClient = mission.client?.nom || mission.clientNom || 'Client';
+    const telVisible = STATUTS_TELEPHONE_VISIBLE.includes(mission.statut);
+    const cahier = mission.description || mission.besoin || lireServices(mission.services).description;
+    const dateRdv = mission.dateSouhaitee || mission.dateIntervention;
+    const s = lireServices(mission.services);
+    const nbPieces = (Array.isArray(s.photos) ? s.photos.length : 0) + (Array.isArray(s.documents) ? s.documents.length : 0) + (s.vocal ? 1 : 0);
+
+    return (
+        <article className="bg-white border border-slate-200 hover:border-amber-200 rounded-3xl shadow-xl overflow-hidden transition-all relative text-left">
+            <div className="absolute top-0 left-0 bottom-0 w-1 bg-[#061a3a] opacity-40" />
+
+            <div className="flex flex-wrap items-start justify-between gap-3 p-5 sm:p-6 pl-6">
+                <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-amber-600 uppercase tracking-wider">Mission #{mission.id} • {nomService}</p>
+                    <h3 className="font-extrabold text-xl sm:text-2xl text-[#061a3a] mt-1 truncate">{nomClient}</h3>
+                    <p className="text-xs text-slate-500 font-medium mt-1">
+                        Téléphone :{' '}
+                        <span className={`font-bold ${telVisible ? 'text-amber-700' : 'text-slate-500'}`}>
+                            {telVisible ? (mission.client?.telephone || mission.telephone || 'Non spécifié') : "Numéro masqué (disponible après validation par l'Admin)"}
+                        </span>
+                    </p>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                    <button onClick={onChat} className="px-4 py-2 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 font-bold text-xs transition-all hover:bg-amber-100">Messagerie Client</button>
+                    <StatutBadge statut={mission.statut} />
+                </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-px bg-slate-100 border-y border-slate-100 text-xs">
+                <div className="bg-white px-5 py-3 min-w-0">
+                    <span className="text-slate-500 font-semibold block">Adresse exacte</span>
+                    <strong className="text-[#061a3a] block truncate">{mission.adresseIntervention || mission.adresse || '—'}</strong>
+                </div>
+                <div className="bg-white px-5 py-3">
+                    <span className="text-slate-500 font-semibold block">Horaires convenus</span>
+                    <strong className="text-[#061a3a]">{dateRdv ? new Date(dateRdv).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Non spécifié'}</strong>
+                </div>
+                <div className="bg-white px-5 py-3">
+                    <span className="text-slate-500 font-semibold block">Acompte versé</span>
+                    <strong className="text-[#061a3a]">{mission.acompte ? `${Number(mission.acompte).toLocaleString('fr-FR')} FCFA` : 'Aucun acompte'}</strong>
+                </div>
+            </div>
+
+            {annulee ? (
+                <p className="px-6 py-4 text-sm font-semibold text-red-700 bg-red-50">Cette mission est annulée.</p>
+            ) : (
+                <div className="px-5 sm:px-6 py-5">
+                    <div className="flex items-center">
+                        {ETAPES_FOURNISSEUR.map((nom, i) => {
+                            const fait = i < idx, courant = i === idx;
+                            return (
+                                <React.Fragment key={nom}>
+                                    <div className="flex flex-col items-center gap-1.5 shrink-0">
+                                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-black border-2 transition ${fait ? 'bg-emerald-500 border-emerald-500 text-white' : courant ? 'bg-amber-400 border-amber-400 text-[#061a3a] ring-4 ring-amber-400/20' : 'bg-white border-slate-300 text-slate-400'}`}>
+                                            {fait ? '✓' : i + 1}
+                                        </div>
+                                        <span className={`hidden sm:block text-[10px] font-bold ${courant ? 'text-[#061a3a]' : fait ? 'text-emerald-700' : 'text-slate-400'}`}>{nom}</span>
+                                    </div>
+                                    {i < ETAPES_FOURNISSEUR.length - 1 && <div className={`flex-1 h-0.5 mx-1 sm:-mt-5 ${i < idx ? 'bg-emerald-500' : 'bg-slate-200'}`} />}
+                                </React.Fragment>
+                            );
+                        })}
+                    </div>
+                    <p className="sm:hidden mt-3 text-center text-xs font-bold text-[#061a3a]">Étape {idx + 1}/6 : {ETAPES_FOURNISSEUR[idx]}</p>
+                </div>
+            )}
+
+            {ouvert && (
+                <div className="px-5 sm:px-6 pb-5 space-y-3">
+                    <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200">
+                        <span className="text-slate-500 text-xs font-bold uppercase tracking-wider">Cahier des charges client</span>
+                        <p className="text-sm text-slate-600 mt-1.5 leading-relaxed whitespace-pre-line">{cahier || 'Aucune description fournie.'}</p>
+                    </div>
+                    <PiecesJointes services={mission.services} />
+                </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3 px-5 sm:px-6 pb-5">
+                {['EN_ATTENTE', 'ASSIGNEE'].includes(mission.statut) && (
+                    <>
+                        <button onClick={onAccepter} disabled={actionLoad === `${mission.id}_accepter`} className="px-6 py-3 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black rounded-xl text-xs shadow-lg transition-all active:scale-95 disabled:opacity-50">
+                            {actionLoad === `${mission.id}_accepter` ? 'Traitement...' : "Je suis partant — Envoyer à l'Admin"}
+                        </button>
+                        <button onClick={onRefuser} disabled={actionLoad === `${mission.id}_refuser`} className="px-6 py-3 bg-slate-50 hover:bg-rose-50 text-red-600 border border-transparent hover:border-rose-200 font-bold rounded-xl text-xs transition-all active:scale-95 disabled:opacity-50">
+                            {actionLoad === `${mission.id}_refuser` ? 'Refus...' : 'Je ne suis pas disponible'}
+                        </button>
+                    </>
+                )}
+
+                {mission.statut === 'EN_VALIDATION_ADMIN' && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-center gap-3 w-full">
+                        <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
+                        <p className="text-blue-700 font-bold text-xs tracking-wide uppercase">Transmission effectuée — En attente d'approbation de l'administration</p>
+                    </div>
+                )}
+
+                {mission.statut === 'ACCEPTEE' && (
+                    <button onClick={onDemarrer} disabled={actionLoad === `${mission.id}_demarrer`} className="px-6 py-3 bg-[#061a3a] hover:bg-[#0b2a57] text-white font-extrabold rounded-xl text-xs shadow-lg transition-all active:scale-95 disabled:opacity-50">
+                        {actionLoad === `${mission.id}_demarrer` ? 'Démarrage...' : "Démarrer l'intervention"}
+                    </button>
+                )}
+
+                {mission.statut === 'EN_COURS' && (
+                    <>
+                        <button onClick={onBon} className="px-6 py-3 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black rounded-xl text-xs shadow-lg transition-all active:scale-95">
+                            Remplir le Bon d'intervention & Terminer
+                        </button>
+                        <button onClick={onMateriel} className="px-4 py-3 bg-slate-50 hover:bg-slate-100 text-[#061a3a] font-bold rounded-xl text-xs transition-all">Signaler matériel manquant</button>
+                    </>
+                )}
+
+                {mission.statut === 'EN_PREPARATION' && (
+                    <div className="bg-orange-50 border border-orange-200 rounded-2xl p-4 flex items-center gap-3 w-full">
+                        <span className="w-2 h-2 rounded-full bg-orange-400 animate-pulse" />
+                        <p className="text-orange-700 font-bold text-xs tracking-wide uppercase">Matériel manquant signalé — Reprise dès réception</p>
+                    </div>
+                )}
+
+                {mission.statut === 'TERMINEE' && (
+                    <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-3 w-full">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                        <p className="text-emerald-700 font-bold text-xs tracking-wide uppercase">Bon envoyé — En attente de validation du client</p>
+                    </div>
+                )}
+
+                <button onClick={() => setOuvert(o => !o)} className="ml-auto px-3 py-2 text-xs font-bold text-slate-500 hover:text-[#061a3a]">
+                    {ouvert ? 'Masquer les détails' : `Voir les détails${nbPieces ? ` (${nbPieces} pièce${nbPieces > 1 ? 's' : ''} jointe${nbPieces > 1 ? 's' : ''})` : ''}`}
+                </button>
+            </div>
+        </article>
+    );
+}
+
+function MissionsGestionFournisseur({ missions, actionLoad, onAccepter, onRefuser, onDemarrer, onBon, onMateriel, onChat }) {
+    const [filtre, setFiltre] = useState('tous');
+    const [recherche, setRecherche] = useState('');
+
+    const compteurs = useMemo(() => {
+        const c = {};
+        FILTRES_F.forEach(f => { c[f.id] = missions.filter(f.test).length; });
+        return c;
+    }, [missions]);
+
+    const visibles = useMemo(() => {
+        const f = FILTRES_F.find(x => x.id === filtre) || FILTRES_F[0];
+        const q = recherche.trim().toLowerCase();
+        return missions
+            .filter(f.test)
+            .filter(m => !q || [m.id, m.serviceNom, m.service?.nom, m.client?.nom, m.clientNom, m.adresse, m.adresseIntervention]
+                .some(v => String(v ?? '').toLowerCase().includes(q)))
+            .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    }, [missions, filtre, recherche]);
+
+    return (
+        <section className="space-y-5 text-left">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 className="text-xl font-black text-[#061a3a]">Suivi de vos Interventions</h2>
+                    <p className="text-xs text-slate-500 mt-0.5">Acceptez, démarrez et clôturez chaque mission depuis cette page.</p>
+                </div>
+                <span className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 text-xs font-bold">
+                    {missions.length} mission{missions.length > 1 ? 's' : ''} au total
+                </span>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-3 shadow-sm">
+                <input
+                    value={recherche}
+                    onChange={e => setRecherche(e.target.value)}
+                    placeholder="Rechercher par client, service, adresse ou numéro…"
+                    className="w-full bg-slate-50 border border-slate-200 focus:border-amber-400 rounded-xl px-4 py-2.5 text-sm text-[#061a3a] placeholder:text-slate-400 outline-none"
+                />
+                <div className="flex gap-2 overflow-x-auto pb-1 -mb-1">
+                    {FILTRES_F.map(f => (
+                        <button key={f.id} onClick={() => setFiltre(f.id)}
+                            className={`shrink-0 px-3.5 py-2 rounded-full text-xs font-bold border transition ${filtre === f.id ? 'bg-[#061a3a] text-white border-[#061a3a]' : 'bg-white text-slate-600 border-slate-200 hover:border-amber-300'}`}>
+                            {f.label} <span className={`ml-1 ${filtre === f.id ? 'text-amber-300' : 'text-slate-400'}`}>{compteurs[f.id]}</span>
+                        </button>
+                    ))}
+                </div>
+            </div>
+
+            {missions.length === 0 ? (
+                <div className="text-center py-20 bg-white border border-slate-200 rounded-3xl text-slate-500">
+                    <p className="text-sm font-medium">Aucune mission ne vous est affectée pour le moment.</p>
+                    <p className="text-xs text-slate-600 mt-2">Vos missions apparaîtront ici dès qu'un Admin vous assignera une réservation.</p>
+                </div>
+            ) : visibles.length === 0 ? (
+                <div className="text-center py-14 bg-white border border-slate-200 rounded-3xl text-slate-500 space-y-3">
+                    <p className="text-sm font-medium">Aucune mission ne correspond à ce filtre.</p>
+                    <button onClick={() => { setFiltre('tous'); setRecherche(''); }} className="text-xs font-bold text-amber-600 underline">Réinitialiser les filtres</button>
+                </div>
+            ) : (
+                <div className="space-y-5">
+                    {visibles.map(m => (
+                        <MissionCardFournisseur
+                            key={m.id}
+                            mission={m}
+                            actionLoad={actionLoad}
+                            onAccepter={() => onAccepter(m.id)}
+                            onRefuser={() => onRefuser(m.id)}
+                            onDemarrer={() => onDemarrer(m.id)}
+                            onBon={() => onBon(m)}
+                            onMateriel={() => onMateriel(m.id)}
+                            onChat={() => onChat(m)}
+                        />
+                    ))}
+                </div>
+            )}
+        </section>
+    );
+}
+
+// ════════════════════════════════════════════════════════════════
 // COMPOSANT PRINCIPAL
 // ════════════════════════════════════════════════════════════════
 export default function DashboardFournisseur({ setCurrentView }) {
@@ -878,12 +1177,12 @@ export default function DashboardFournisseur({ setCurrentView }) {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [actionLoad, setActionLoad] = useState(null);
-    const [menuOuvert, setMenuOuvert] = useState(false);
     const [chatMission, setChatMission] = useState(null);
     const [bonMission, setBonMission] = useState(null);
     const [ajoutProduitOuvert, setAjoutProduitOuvert] = useState(false);
     const [lastSync, setLastSync] = useState(null);
     const [refreshing, setRefreshing] = useState(false);
+    const dernierJson = useRef('');
     const token = localStorage.getItem('token');
 
     let currentUser = {};
@@ -894,9 +1193,14 @@ export default function DashboardFournisseur({ setCurrentView }) {
         try {
             const [dash, prods] = await Promise.all([getDashboardFournisseur(), getProduitsFournisseur()]);
             if (!dash.success) throw new Error(dash.message);
-            setData(dash.data);
-            setMissions(dash.data.missions || []);
-            setProduits(prods.data || []);
+            const json = JSON.stringify([dash.data, prods.data]);
+            if (json !== dernierJson.current) { // évite les re-rendus inutiles si rien n'a changé
+                dernierJson.current = json;
+                setData(dash.data);
+                setMissions(dash.data.missions || []);
+                setProduits(prods.data || []);
+            }
+            setError(null);
             setLastSync(new Date());
         } catch (e) {
             console.error(e);
@@ -908,9 +1212,14 @@ export default function DashboardFournisseur({ setCurrentView }) {
 
     useEffect(() => {
         chargerDonnees();
-        const interval = setInterval(() => chargerDonnees(), 30000);
+        const interval = setInterval(() => {
+            if (!document.hidden) chargerDonnees(); // pas de requête si l'onglet est caché
+        }, 30000);
         return () => clearInterval(interval);
     }, [token]);
+
+    // Remonter en haut à chaque changement de rubrique
+    useEffect(() => { window.scrollTo({ top: 0, behavior: 'smooth' }); }, [activeTab]);
 
     const actualiser = async () => {
         if (refreshing) return;
@@ -964,7 +1273,7 @@ export default function DashboardFournisseur({ setCurrentView }) {
         </div>
     );
 
-    if (error) return (
+    if (error && !data) return (
         <div className="flex items-center justify-center h-screen bg-slate-50 p-4">
             <div className="bg-red-50 border border-red-200 rounded-3xl p-8 max-w-md text-center space-y-4">
                 <p className="text-red-700 font-bold text-lg">{error}</p>
@@ -974,27 +1283,28 @@ export default function DashboardFournisseur({ setCurrentView }) {
     );
 
     const { profil, stats, commandesRecentes = [] } = data || {};
-    // CORRIGÉ : utilise le même ensemble de statuts actifs que le badge partagé,
-    // 'ASSIGNEE' est désormais bien reconnu partout (avant : mission bloquée visuellement).
+    // 'ASSIGNEE' est reconnu comme actif (même ensemble que le badge partagé).
     const missionsActives = missions.filter(m => !['TERMINEE', 'VALIDEE', 'ANNULEE'].includes(m.statut));
+    const missionsATraiter = missions.filter(m => ['EN_ATTENTE', 'ASSIGNEE'].includes(m.statut));
     const badgeProfil = BADGE_PROFIL[profil?.statutKanari] || BADGE_PROFIL.EN_ATTENTE;
 
     const tabs = [
-        { id: 'overview', label: 'Vue d\'ensemble', icon: '' },
-        { id: 'devis', label: 'AO & Devis', icon: '' },
-        { id: 'missions', label: 'Interventions', icon: '', badge: missionsActives.length },
-        { id: 'commandes', label: 'Commandes Shop', icon: '' },
-        { id: 'produits', label: 'Catalogue', icon: '' },
-        { id: 'solde', label: 'Portefeuille', icon: '' },
-        { id: 'profil', label: 'Fiche Établissement', icon: '' },
+        { id: 'overview', label: "Vue d'ensemble" },
+        { id: 'devis', label: 'AO & Devis' },
+        { id: 'missions', label: 'Interventions', badge: missionsActives.length },
+        { id: 'commandes', label: 'Commandes Shop' },
+        { id: 'produits', label: 'Catalogue' },
+        { id: 'solde', label: 'Portefeuille' },
+        { id: 'profil', label: 'Fiche Établissement' },
     ];
 
     return (
-        <div className="min-h-screen bg-slate-50 text-[#061a3a] flex relative overflow-hidden font-sans selection:bg-amber-200 selection:text-[#061a3a] print:bg-white">
+        <div className="min-h-screen bg-slate-50 text-[#061a3a] md:flex relative overflow-x-clip font-sans selection:bg-amber-200 selection:text-[#061a3a] print:bg-white print:block">
             <div className="absolute top-0 left-1/4 w-[500px] h-[500px] bg-[#061a3a]/10 rounded-full blur-[140px] pointer-events-none print:hidden" />
             <div className="absolute bottom-0 right-10 w-[400px] h-[400px] bg-blue-600/10 rounded-full blur-[120px] pointer-events-none print:hidden" />
 
-            <aside className="hidden md:flex w-72 bg-white/80 backdrop-blur-xl p-6 flex-col gap-4 border-r border-slate-200 z-20 shadow-2xl text-left print:hidden">
+            {/* ── Sidebar ordinateur : sticky sous la navbar, toujours visible ── */}
+            <aside className={`hidden md:flex shrink-0 w-72 sticky ${NAV_TOP} self-start ${NAV_H_CALC} bg-white/90 backdrop-blur-xl p-6 flex-col gap-4 border-r border-slate-200 z-20 shadow-2xl text-left overflow-y-auto print:hidden`}>
                 <div className="flex items-center gap-3 px-2 pt-2">
                     <div className="w-9 h-9 rounded-xl bg-amber-400 flex items-center justify-center shadow-lg shadow-amber-400/30">
                         <span className="font-black text-[#061a3a] text-base">K</span>
@@ -1011,306 +1321,209 @@ export default function DashboardFournisseur({ setCurrentView }) {
                     <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Navigation</span>
                     {tabs.map(t => (
                         <button key={t.id} onClick={() => setActiveTab(t.id)} className={`text-left px-3.5 py-3 rounded-2xl text-xs font-bold transition-all flex items-center justify-between group ${activeTab === t.id ? 'bg-amber-50 border border-amber-200 text-[#061a3a] shadow-lg' : 'hover:bg-slate-50 text-slate-500 hover:text-[#334155] border border-transparent'}`}>
-                            <div className="flex items-center gap-3 text-left">
-                                <span>{t.label}</span>
-                            </div>
+                            <span>{t.label}</span>
                             {t.badge > 0 && <span className="bg-amber-400 text-[#061a3a] text-[10px] px-2 py-0.5 rounded-full font-black">{t.badge}</span>}
                         </button>
                     ))}
                 </nav>
             </aside>
 
-            <div className="md:hidden fixed top-0 inset-x-0 h-14 bg-white/90 backdrop-blur-md border-b border-slate-200 z-30 px-4 flex justify-between items-center print:hidden">
-                <div className="flex items-center gap-2">
-                    <button onClick={() => window.history.back()} className="text-slate-500 hover:text-[#061a3a] text-lg mr-1">‹</button>
-                    <div className="w-7 h-7 rounded-lg bg-amber-400 flex items-center justify-center font-black text-[#061a3a] text-xs">K</div>
-                    <span className="font-extrabold text-sm tracking-tight text-[#061a3a]">Kanari Portal</span>
-                </div>
-                <button onClick={() => setMenuOuvert(!menuOuvert)} className="px-3 py-1.5 rounded-xl bg-slate-100 text-[#061a3a] font-bold text-xs">{menuOuvert ? 'Fermer' : 'Menu'}</button>
-            </div>
+            <div className="flex-1 min-w-0 relative z-10">
 
-            {menuOuvert && (
-                <div className="md:hidden fixed inset-x-0 top-14 bottom-0 z-40 bg-slate-50/95 backdrop-blur-xl border-b border-slate-200 p-6 space-y-2 overflow-y-auto print:hidden">
-                    <p className="text-xs font-bold text-amber-600 uppercase tracking-wider mb-3 text-left">Menu Principal</p>
-                    {tabs.map(t => (
-                        <button key={t.id} onClick={() => { setActiveTab(t.id); setMenuOuvert(false); }} className={`w-full text-left px-4 py-3.5 rounded-2xl text-sm font-bold flex items-center justify-between ${activeTab === t.id ? 'bg-[#061a3a] text-white shadow-lg' : 'text-slate-600 bg-white'}`}>
-                            <div className="flex items-center gap-3"><span>{t.label}</span></div>
-                            {t.badge > 0 && <span className="bg-rose-500 text-[#061a3a] text-xs px-2.5 py-0.5 rounded-full font-black">{t.badge}</span>}
-                        </button>
-                    ))}
-                </div>
-            )}
-
-            <main className="flex-1 p-6 md:p-10 overflow-y-auto mt-14 md:mt-0 max-w-7xl mx-auto z-10 space-y-8 print:hidden">
-                <header className="hidden md:flex items-center justify-between pb-4 border-b border-slate-200">
-                    <div className="text-left">
-                        <span className="text-xs font-bold uppercase tracking-widest text-amber-600">Espace de gestion</span>
-                        <h1 className="text-2xl font-black text-[#061a3a] mt-0.5">{tabs.find(t => t.id === activeTab)?.label}</h1>
+                {/* ── Menu mobile : barre d'onglets défilante, toujours visible sous la navbar ── */}
+                <div className={`md:hidden sticky ${NAV_TOP} z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-sm print:hidden`}>
+                    <div className="flex items-center justify-between px-4 pt-2.5">
+                        <span className="text-[10px] uppercase font-bold tracking-widest text-amber-600">Partner Portal</span>
+                        <button onClick={actualiser} disabled={refreshing} className="px-3 py-1.5 rounded-lg bg-slate-100 text-[#061a3a] text-[11px] font-bold disabled:opacity-60">{refreshing ? '...' : 'Actualiser'}</button>
                     </div>
-                    <div className="flex items-center gap-2">
-                        <span className="hidden lg:inline text-[10px] font-semibold text-slate-500">{lastSync ? `Synchronisé à ${lastSync.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : 'Synchronisation...'}</span>
-                        <button onClick={actualiser} disabled={refreshing} className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-amber-50 text-[#061a3a] font-bold text-xs flex items-center gap-2 transition-all disabled:opacity-60">{refreshing ? 'Actualisation...' : 'Actualiser'}</button>
-                        <button onClick={() => window.history.back()} className="px-4 py-2 rounded-xl bg-[#061a3a] hover:bg-[#0b2a57] text-white font-bold text-xs flex items-center gap-2 transition-all">Retour</button>
+                    <div className="flex gap-2 overflow-x-auto px-4 py-2.5">
+                        {tabs.map(t => (
+                            <button key={t.id} onClick={() => setActiveTab(t.id)}
+                                className={`shrink-0 px-3.5 py-2 rounded-full text-xs font-bold border transition ${activeTab === t.id ? 'bg-[#061a3a] border-[#061a3a] text-white' : 'bg-white border-slate-200 text-slate-600'}`}>
+                                {t.label}
+                                {t.badge > 0 && <span className={`ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-black ${activeTab === t.id ? 'bg-amber-400 text-[#061a3a]' : 'bg-amber-400 text-[#061a3a]'}`}>{t.badge}</span>}
+                            </button>
+                        ))}
                     </div>
-                </header>
+                </div>
 
-                {activeTab === 'overview' && (
-                    <section className="space-y-6">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                            <StatCard label="Missions actives" value={missionsActives.length} gradient="from-[#061a3a] to-amber-400" />
-                            <StatCard label="Missions traitées" value={stats?.totalMissions ?? 0} gradient="from-[#061a3a] to-amber-400" />
-                            <StatCard label="Ventes directes" value={stats?.totalCommandes ?? 0} gradient="from-[#061a3a] to-blue-400" />
-                            <StatCard label="Chiffre d'affaires" value={`${stats?.totalRevenus?.toLocaleString() ?? 0} F`} gradient="from-emerald-500 to-teal-500" />
+                <main className="p-4 sm:p-6 md:p-10 max-w-7xl mx-auto space-y-8 print:hidden">
+                    <header className="hidden md:flex items-center justify-between pb-4 border-b border-slate-200">
+                        <div className="text-left">
+                            <span className="text-xs font-bold uppercase tracking-widest text-amber-600">Espace de gestion</span>
+                            <h1 className="text-2xl font-black text-[#061a3a] mt-0.5">{tabs.find(t => t.id === activeTab)?.label}</h1>
                         </div>
-
-                        <div className="rounded-3xl border border-amber-200 bg-white p-6 md:p-7 shadow-sm text-left">
-                            <div className="flex items-start justify-between gap-4 flex-wrap">
-                                <div>
-                                    <div className="text-xs font-black uppercase tracking-[.18em] text-amber-600">Récapitulatif de collaboration</div>
-                                    <h3 className="mt-1 text-lg font-black text-[#061a3a]">Vos conditions Kanari</h3>
-                                    <p className="mt-1 text-xs leading-5 text-slate-500">Les conditions détaillées restent celles de votre contrat accepté et des conditions particulières de chaque mission.</p>
-                                </div>
-                                <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-emerald-700">Traçabilité active</span>
-                            </div>
-                            <div className="mt-5 grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                                {[
-                                    ['Profil vérifié', 'Les informations et documents peuvent être contrôlés ou complétés par Kanari.'],
-                                    ['Missions', 'Aucun volume minimum n’est garanti sauf accord écrit spécifique.'],
-                                    ['Exécution', 'Le professionnel reste responsable de la qualité et de l’exécution technique.'],
-                                    ['Paiements', 'Les paiements, commissions, annulations et litiges sont rattachés à une référence de mission.'],
-                                    ['Respect client', 'Rendez-vous, consignes de sécurité et documents Kanari doivent être respectés.'],
-                                    ['Transparence', 'Toute condition commerciale particulière doit être définie avant l’opération.'],
-                                ].map(([t, d]) => (
-                                    <div key={t} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                                        <p className="text-xs font-black text-[#061a3a]">{t}</p>
-                                        <p className="mt-1 text-xs leading-5 text-slate-500">{d}</p>
-                                    </div>
-                                ))}
-                            </div>
+                        <div className="flex items-center gap-2">
+                            <span className="hidden lg:inline text-[10px] font-semibold text-slate-500">{lastSync ? `Synchronisé à ${lastSync.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : 'Synchronisation...'}</span>
+                            <button onClick={actualiser} disabled={refreshing} className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-amber-50 text-[#061a3a] font-bold text-xs flex items-center gap-2 transition-all disabled:opacity-60">{refreshing ? 'Actualisation...' : 'Actualiser'}</button>
+                            <button onClick={() => window.history.back()} className="px-4 py-2 rounded-xl bg-[#061a3a] hover:bg-[#0b2a57] text-white font-bold text-xs flex items-center gap-2 transition-all">Retour</button>
                         </div>
+                    </header>
 
-                        {missionsActives.length > 0 && (
-                            <div className="bg-gradient-to-br from-purple-500/5 to-transparent border border-amber-200 rounded-3xl p-6 md:p-8 shadow-2xl space-y-4 text-left">
-                                <div className="flex items-center justify-between flex-wrap gap-2">
+                    {missionsATraiter.length > 0 && activeTab !== 'missions' && (
+                        <div className="bg-amber-50 border border-amber-200 rounded-3xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                            <div className="flex items-center gap-3">
+                                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
+                                <p className="text-sm font-bold text-amber-800 text-left">
+                                    {missionsATraiter.length} mission{missionsATraiter.length > 1 ? 's' : ''} en attente de votre réponse.
+                                </p>
+                            </div>
+                            <button onClick={() => setActiveTab('missions')} className="px-5 py-2.5 rounded-xl bg-[#061a3a] hover:bg-[#0b2a57] text-white text-xs font-black transition-all shrink-0">Répondre maintenant</button>
+                        </div>
+                    )}
+
+                    {activeTab === 'overview' && (
+                        <section className="space-y-6">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                                <StatCard label="Missions actives" value={missionsActives.length} gradient="from-[#061a3a] to-amber-400" onClick={() => setActiveTab('missions')} />
+                                <StatCard label="Missions traitées" value={stats?.totalMissions ?? 0} gradient="from-[#061a3a] to-amber-400" onClick={() => setActiveTab('missions')} />
+                                <StatCard label="Ventes directes" value={stats?.totalCommandes ?? 0} gradient="from-[#061a3a] to-blue-400" onClick={() => setActiveTab('commandes')} />
+                                <StatCard label="Chiffre d'affaires" value={`${stats?.totalRevenus?.toLocaleString() ?? 0} F`} gradient="from-emerald-500 to-teal-500" onClick={() => setActiveTab('solde')} />
+                            </div>
+
+                            <div className="rounded-3xl border border-amber-200 bg-white p-6 md:p-7 shadow-sm text-left">
+                                <div className="flex items-start justify-between gap-4 flex-wrap">
                                     <div>
-                                        <h3 className="font-extrabold text-amber-700 text-base">Missions nécessitant votre attention</h3>
-                                        <span className="text-xs text-slate-500">{missionsActives.length} dossier{missionsActives.length > 1 ? 's' : ''} en attente ou en cours</span>
+                                        <div className="text-xs font-black uppercase tracking-[.18em] text-amber-600">Récapitulatif de collaboration</div>
+                                        <h3 className="mt-1 text-lg font-black text-[#061a3a]">Vos conditions Kanari</h3>
+                                        <p className="mt-1 text-xs leading-5 text-slate-500">Les conditions détaillées restent celles de votre contrat accepté et des conditions particulières de chaque mission.</p>
                                     </div>
-                                    <button onClick={() => setActiveTab('missions')} className="px-4 py-2 bg-[#061a3a] hover:bg-[#0b2a57] text-white rounded-xl text-xs font-black transition-all shadow-md">Ouvrir l'onglet</button>
+                                    <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-emerald-700">Traçabilité active</span>
                                 </div>
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
-                                    {missionsActives.slice(0, 3).map(m => (
-                                        <div key={m.id} className="bg-slate-50/80 border border-slate-200 rounded-2xl p-4 flex flex-col justify-between space-y-3 hover:border-amber-400/40 transition-all text-left">
-                                            <div className="flex justify-between items-start">
-                                                <div>
-                                                    <span className="text-[10px] uppercase font-extrabold text-slate-500">Réf #{m.id}</span>
-                                                    <p className="font-extrabold text-[#061a3a] text-sm truncate max-w-[140px] mt-0.5">{m.client?.nom || m.clientNom || 'Client'}</p>
-                                                </div>
-                                                <StatutBadge statut={m.statut} />
-                                            </div>
-                                            <button onClick={() => setActiveTab('missions')} className="w-full py-2 bg-slate-50 hover:bg-amber-50 hover:text-amber-700 text-slate-500 rounded-xl text-xs font-bold transition-all text-center">Gérer l'intervention</button>
+                                <div className="mt-5 grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                                    {[
+                                        ['Profil vérifié', 'Les informations et documents peuvent être contrôlés ou complétés par Kanari.'],
+                                        ['Missions', 'Aucun volume minimum n’est garanti sauf accord écrit spécifique.'],
+                                        ['Exécution', 'Le professionnel reste responsable de la qualité et de l’exécution technique.'],
+                                        ['Paiements', 'Les paiements, commissions, annulations et litiges sont rattachés à une référence de mission.'],
+                                        ['Respect client', 'Rendez-vous, consignes de sécurité et documents Kanari doivent être respectés.'],
+                                        ['Transparence', 'Toute condition commerciale particulière doit être définie avant l’opération.'],
+                                    ].map(([t, d]) => (
+                                        <div key={t} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                                            <p className="text-xs font-black text-[#061a3a]">{t}</p>
+                                            <p className="mt-1 text-xs leading-5 text-slate-500">{d}</p>
                                         </div>
                                     ))}
                                 </div>
                             </div>
-                        )}
-                    </section>
-                )}
 
-                {activeTab === 'devis' && <OngletDevis token={token} />}
-
-                {activeTab === 'missions' && (
-                    <section className="space-y-6 text-left">
-                        <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-                            <h2 className="text-xl font-black text-[#061a3a]">Suivi de vos Interventions</h2>
-                            <span className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 text-xs font-bold">
-                                {missions.length} mission{missions.length > 1 ? 's' : ''} au total
-                            </span>
-                        </div>
-
-                        {missions.length === 0 ? (
-                            <div className="text-center py-20 bg-white border border-slate-200 rounded-3xl text-slate-500">
-                                <p className="text-sm font-medium">Aucune mission ne vous est affectée pour le moment.</p>
-                                <p className="text-xs text-slate-600 mt-2">Vos missions apparaîtront ici dès qu'un Admin vous assignera une réservation.</p>
-                            </div>
-                        ) : (
-                            <div className="space-y-5">
-                                {missions.map(mission => (
-                                    <div key={mission.id} className="bg-white border border-slate-200 hover:border-amber-200 rounded-3xl p-6 space-y-5 shadow-xl transition-all relative overflow-hidden group">
-                                        <div className="absolute top-0 left-0 bottom-0 w-1 bg-[#061a3a] opacity-40 group-hover:opacity-100 transition-opacity" />
-
-                                        <div className="flex justify-between items-start flex-wrap gap-4 pl-2">
-                                            <div>
-                                                <div className="flex items-center gap-2 flex-wrap">
-                                                    <span className="text-xs font-bold text-amber-600 uppercase tracking-wider">Mission ID #{mission.id}</span>
-                                                    <span className="text-slate-600">•</span>
-                                                    <span className="text-xs font-medium text-slate-500">{mission.serviceNom || mission.service?.nom || 'Prestation de service'}</span>
-                                                </div>
-                                                <h3 className="font-extrabold text-2xl text-[#061a3a] mt-1">{mission.client?.nom || mission.clientNom || 'Client'}</h3>
-                                                <p className="text-xs text-slate-500 font-medium mt-1">
-                                                    Téléphone :{' '}
-                                                    <span className={`font-bold ${STATUTS_TELEPHONE_VISIBLE.includes(mission.statut) ? 'text-amber-700' : 'text-slate-500'}`}>
-                                                        {STATUTS_TELEPHONE_VISIBLE.includes(mission.statut)
-                                                            ? (mission.client?.telephone || mission.telephone || 'Non spécifié')
-                                                            : "Numéro masqué (Disponible après validation par l'Admin)"}
-                                                    </span>
-                                                </p>
-                                            </div>
-
-                                            <div className="flex items-center gap-3">
-                                                <button onClick={() => setChatMission(mission)} className="px-4 py-2 rounded-2xl bg-amber-50 hover:bg-amber-50 border border-amber-200 text-amber-700 font-bold text-xs flex items-center gap-2 transition-all">Messagerie Client</button>
-                                                <StatutBadge statut={mission.statut} />
-                                            </div>
+                            {missionsActives.length > 0 && (
+                                <div className="bg-gradient-to-br from-purple-500/5 to-transparent border border-amber-200 rounded-3xl p-6 md:p-8 shadow-2xl space-y-4 text-left">
+                                    <div className="flex items-center justify-between flex-wrap gap-2">
+                                        <div>
+                                            <h3 className="font-extrabold text-amber-700 text-base">Missions nécessitant votre attention</h3>
+                                            <span className="text-xs text-slate-500">{missionsActives.length} dossier{missionsActives.length > 1 ? 's' : ''} en attente ou en cours</span>
                                         </div>
-
-                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                                            {[
-                                                ['Adresse exacte', mission.adresseIntervention || mission.adresse],
-                                                ['Horaires convenus', mission.dateSouhaitee ? new Date(mission.dateSouhaitee).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Non spécifié'],
-                                                ['Acompte versé', mission.acompte ? `${Number(mission.acompte).toLocaleString()} FCFA` : 'Aucun acompte'],
-                                            ].map(([label, val]) => val && (
-                                                <div key={label} className="bg-slate-50/80 rounded-2xl p-4 border border-slate-200">
-                                                    <p className="text-slate-500 text-[10px] uppercase font-black tracking-wider mb-1">{label}</p>
-                                                    <p className="text-[#334155] text-sm font-bold truncate">{val}</p>
-                                                </div>
-                                            ))}
-                                        </div>
-
-                                        {(mission.description || mission.besoin) && (
-                                            <div className="bg-white rounded-2xl p-4 border border-slate-200">
-                                                <span className="text-slate-500 text-xs font-bold uppercase tracking-wider">Cahier des charges client</span>
-                                                <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">{mission.description || mission.besoin}</p>
-                                            </div>
-                                        )}
-
-                                        <div className="flex flex-wrap items-center gap-3 pt-2">
-                                            {['EN_ATTENTE', 'ASSIGNEE'].includes(mission.statut) && (
-                                                <>
-                                                    <button onClick={() => callAction(mission.id, 'accepter', 'EN_VALIDATION_ADMIN')} disabled={actionLoad === `${mission.id}_accepter`} className="px-6 py-3 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black rounded-xl text-xs shadow-lg transition-all active:scale-95 disabled:opacity-50">
-                                                        {actionLoad === `${mission.id}_accepter` ? 'Traitement...' : "Je suis partant — Envoyer à l'Admin"}
-                                                    </button>
-                                                    <button onClick={() => callAction(mission.id, 'refuser', 'ANNULEE')} disabled={actionLoad === `${mission.id}_refuser`} className="px-6 py-3 bg-slate-50 hover:bg-rose-500/20 text-red-600 border border-transparent hover:border-rose-500/30 font-bold rounded-xl text-xs transition-all active:scale-95 disabled:opacity-50">
-                                                        {actionLoad === `${mission.id}_refuser` ? 'Refus...' : 'Je ne suis pas disponible'}
-                                                    </button>
-                                                </>
-                                            )}
-
-                                            {mission.statut === 'EN_VALIDATION_ADMIN' && (
-                                                <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex items-center gap-3 w-full">
-                                                    <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
-                                                    <p className="text-blue-700 font-bold text-xs tracking-wide uppercase">Transmission effectuée — En attente d'approbation de l'administration</p>
-                                                </div>
-                                            )}
-
-                                            {mission.statut === 'ACCEPTEE' && (
-                                                <button onClick={() => callAction(mission.id, 'demarrer', 'EN_COURS')} disabled={actionLoad === `${mission.id}_demarrer`} className="px-6 py-3 bg-[#061a3a] hover:bg-[#0b2a57] text-white font-extrabold rounded-xl text-xs shadow-lg transition-all active:scale-95 disabled:opacity-50">
-                                                    {actionLoad === `${mission.id}_demarrer` ? 'Démarrage...' : "Démarrer l'intervention"}
-                                                </button>
-                                            )}
-
-                                            {mission.statut === 'EN_COURS' && (
-                                                <>
-                                                    <button onClick={() => setBonMission(mission)} className="px-6 py-3 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black rounded-xl text-xs shadow-lg transition-all active:scale-95">
-                                                        Remplir le Bon d'intervention & Terminer
-                                                    </button>
-                                                    <button onClick={() => signalerMateriel(mission.id)} className="px-4 py-3 bg-slate-50 hover:bg-slate-100 text-[#061a3a] font-bold rounded-xl text-xs transition-all">Signaler matériel manquant</button>
-                                                </>
-                                            )}
-
-                                            {mission.statut === 'EN_PREPARATION' && (
-                                                <div className="bg-orange-50 border border-orange-200 rounded-2xl p-4 flex items-center gap-3 w-full">
-                                                    <span className="w-2 h-2 rounded-full bg-orange-400 animate-pulse" />
-                                                    <p className="text-orange-700 font-bold text-xs tracking-wide uppercase">Matériel manquant signalé — Reprise dès réception</p>
-                                                </div>
-                                            )}
-
-                                            {mission.statut === 'TERMINEE' && (
-                                                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center gap-3 w-full">
-                                                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                                                    <p className="text-emerald-700 font-bold text-xs tracking-wide uppercase">Bon envoyé — En attente de validation du client</p>
-                                                </div>
-                                            )}
-                                        </div>
+                                        <button onClick={() => setActiveTab('missions')} className="px-4 py-2 bg-[#061a3a] hover:bg-[#0b2a57] text-white rounded-xl text-xs font-black transition-all shadow-md">Ouvrir l'onglet</button>
                                     </div>
-                                ))}
-                            </div>
-                        )}
-                    </section>
-                )}
-
-                {activeTab === 'commandes' && (
-                    <section className="space-y-6 text-left">
-                        <div className="bg-white p-6 rounded-3xl border border-slate-200">
-                            <h2 className="text-2xl font-black text-[#061a3a]">Commandes de la Boutique</h2>
-                            <p className="text-slate-500 text-xs mt-1">Commandes payées : préparez, expédiez et suivez la livraison</p>
-                        </div>
-                        <OngletCommandesFournisseur />
-                    </section>
-                )}
-
-                {activeTab === 'produits' && (
-                    <section className="space-y-6 text-left">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200">
-                            <div>
-                                <h2 className="text-2xl font-black text-[#061a3a]">Gestion du Catalogue</h2>
-                                <p className="text-slate-500 text-xs mt-1">Gérez vos produits en vente directe</p>
-                            </div>
-                            <button onClick={() => setAjoutProduitOuvert(true)} className="px-5 py-3 bg-[#061a3a] hover:bg-[#0b2a57] text-white rounded-2xl text-xs font-black shadow-lg shadow-amber-400/20 transition-all active:scale-95">
-                                + Ajouter un produit
-                            </button>
-                        </div>
-                        {produits.length === 0 ? (
-                            <div className="text-center py-20 bg-white border border-slate-200 rounded-3xl text-slate-500">
-                                <p className="text-sm font-medium">Aucun produit dans votre vitrine.</p>
-                            </div>
-                        ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 text-left">
-                                {produits.map(p => (
-                                    <CarteProduit key={p.id} produit={p}
-                                        onSupprimer={() => { if (window.confirm('Supprimer cet article ?')) deleteProduit(p.id).then(() => setProduits(prev => prev.filter(x => x.id !== p.id))); }} />
-                                ))}
-                            </div>
-                        )}
-                    </section>
-                )}
-
-                {activeTab === 'solde' && (
-                    <section className="space-y-6 text-left">
-                        <div className="bg-white p-6 rounded-3xl border border-slate-200">
-                            <h2 className="text-2xl font-black text-[#061a3a]">Flux Financiers</h2>
-                            <p className="text-slate-500 text-xs mt-1">Vos gains, commissions, retraits et récompenses</p>
-                        </div>
-                        <div className="bg-white border border-slate-200 rounded-3xl p-6 md:p-8 shadow-2xl">
-                            <PortefeuilleFournisseur />
-                        </div>
-                    </section>
-                )}
-
-                {activeTab === 'profil' && (
-                    <section className="space-y-6 text-left">
-                        <div className="bg-white border border-slate-200 rounded-3xl p-6 md:p-8 shadow-2xl max-w-2xl">
-                            <h2 className="text-xl font-black text-[#061a3a] border-b border-slate-200 pb-3">Informations de l'Établissement</h2>
-                            <div className="divide-y divide-white/[0.05] pt-2">
-                                {[
-                                    ['Responsable légal', profil?.nom || currentUser.nom || '—'],
-                                    ['Téléphone Pro.', profil?.telephone || profil?.userFournisseur?.telephone || currentUser.telephone || '—'],
-                                    ['Email professionnel', profil?.email || currentUser.email || '—'],
-                                    ['Siège / Adresse', profil?.adresse || '—'],
-                                    ['Secteur / Quartier', profil?.quartier || '—'],
-                                    ['Capacité de Transport', profil?.hasTransport ? 'Véhiculé' : 'Non véhiculé'],
-                                    ['Outillage Pro.', profil?.hasMateriel ? 'Équipement complet' : 'À vérifier'],
-                                    ['Indice de satisfaction', profil?.note > 0 ? `${profil.note.toFixed(1)} / 5` : 'Nouveau partenaire (Non noté)'],
-                                ].map(([label, val]) => (
-                                    <div key={label} className="flex justify-between items-center py-3.5">
-                                        <span className="text-slate-500 text-sm">{label}</span>
-                                        <span className="font-extrabold text-[#061a3a] text-right text-sm">{val}</span>
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
+                                        {missionsActives.slice(0, 3).map(m => (
+                                            <div key={m.id} className="bg-slate-50/80 border border-slate-200 rounded-2xl p-4 flex flex-col justify-between space-y-3 hover:border-amber-400/40 transition-all text-left">
+                                                <div className="flex justify-between items-start gap-2">
+                                                    <div className="min-w-0">
+                                                        <span className="text-[10px] uppercase font-extrabold text-slate-500">Réf #{m.id}</span>
+                                                        <p className="font-extrabold text-[#061a3a] text-sm truncate max-w-[140px] mt-0.5">{m.client?.nom || m.clientNom || 'Client'}</p>
+                                                    </div>
+                                                    <StatutBadge statut={m.statut} />
+                                                </div>
+                                                <button onClick={() => setActiveTab('missions')} className="w-full py-2 bg-slate-50 hover:bg-amber-50 hover:text-amber-700 text-slate-500 rounded-xl text-xs font-bold transition-all text-center">Gérer l'intervention</button>
+                                            </div>
+                                        ))}
                                     </div>
-                                ))}
+                                </div>
+                            )}
+                        </section>
+                    )}
+
+                    {activeTab === 'devis' && <OngletDevis token={token} />}
+
+                    {activeTab === 'missions' && (
+                        <MissionsGestionFournisseur
+                            missions={missions}
+                            actionLoad={actionLoad}
+                            onAccepter={(id) => callAction(id, 'accepter', 'EN_VALIDATION_ADMIN')}
+                            onRefuser={(id) => callAction(id, 'refuser', 'ANNULEE')}
+                            onDemarrer={(id) => callAction(id, 'demarrer', 'EN_COURS')}
+                            onBon={setBonMission}
+                            onMateriel={signalerMateriel}
+                            onChat={setChatMission}
+                        />
+                    )}
+
+                    {activeTab === 'commandes' && (
+                        <section className="space-y-6 text-left">
+                            <div className="bg-white p-6 rounded-3xl border border-slate-200">
+                                <h2 className="text-2xl font-black text-[#061a3a]">Commandes de la Boutique</h2>
+                                <p className="text-slate-500 text-xs mt-1">Commandes payées : préparez, expédiez et suivez la livraison</p>
                             </div>
-                        </div>
-                    </section>
-                )}
-            </main>
+                            <OngletCommandesFournisseur />
+                        </section>
+                    )}
+
+                    {activeTab === 'produits' && (
+                        <section className="space-y-6 text-left">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-slate-200">
+                                <div>
+                                    <h2 className="text-2xl font-black text-[#061a3a]">Gestion du Catalogue</h2>
+                                    <p className="text-slate-500 text-xs mt-1">Gérez vos produits en vente directe</p>
+                                </div>
+                                <button onClick={() => setAjoutProduitOuvert(true)} className="px-5 py-3 bg-[#061a3a] hover:bg-[#0b2a57] text-white rounded-2xl text-xs font-black shadow-lg shadow-amber-400/20 transition-all active:scale-95">
+                                    + Ajouter un produit
+                                </button>
+                            </div>
+                            {produits.length === 0 ? (
+                                <div className="text-center py-20 bg-white border border-slate-200 rounded-3xl text-slate-500">
+                                    <p className="text-sm font-medium">Aucun produit dans votre vitrine.</p>
+                                </div>
+                            ) : (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 text-left">
+                                    {produits.map(p => (
+                                        <CarteProduit key={p.id} produit={p}
+                                            onSupprimer={() => { if (window.confirm('Supprimer cet article ?')) deleteProduit(p.id).then(() => setProduits(prev => prev.filter(x => x.id !== p.id))); }} />
+                                    ))}
+                                </div>
+                            )}
+                        </section>
+                    )}
+
+                    {activeTab === 'solde' && (
+                        <section className="space-y-6 text-left">
+                            <div className="bg-white p-6 rounded-3xl border border-slate-200">
+                                <h2 className="text-2xl font-black text-[#061a3a]">Flux Financiers</h2>
+                                <p className="text-slate-500 text-xs mt-1">Vos gains, commissions, retraits et récompenses</p>
+                            </div>
+                            <div className="bg-white border border-slate-200 rounded-3xl p-6 md:p-8 shadow-2xl">
+                                <PortefeuilleFournisseur />
+                            </div>
+                        </section>
+                    )}
+
+                    {activeTab === 'profil' && (
+                        <section className="space-y-6 text-left">
+                            <div className="bg-white border border-slate-200 rounded-3xl p-6 md:p-8 shadow-2xl max-w-2xl">
+                                <h2 className="text-xl font-black text-[#061a3a] border-b border-slate-200 pb-3">Informations de l'Établissement</h2>
+                                <div className="divide-y divide-slate-100 pt-2">
+                                    {[
+                                        ['Responsable légal', profil?.nom || currentUser.nom || '—'],
+                                        ['Téléphone Pro.', profil?.telephone || profil?.userFournisseur?.telephone || currentUser.telephone || '—'],
+                                        ['Email professionnel', profil?.email || currentUser.email || '—'],
+                                        ['Siège / Adresse', profil?.adresse || '—'],
+                                        ['Secteur / Quartier', profil?.quartier || '—'],
+                                        ['Capacité de Transport', profil?.hasTransport ? 'Véhiculé' : 'Non véhiculé'],
+                                        ['Outillage Pro.', profil?.hasMateriel ? 'Équipement complet' : 'À vérifier'],
+                                        ['Indice de satisfaction', profil?.note > 0 ? `${profil.note.toFixed(1)} / 5` : 'Nouveau partenaire (Non noté)'],
+                                    ].map(([label, val]) => (
+                                        <div key={label} className="flex justify-between items-center gap-4 py-3.5">
+                                            <span className="text-slate-500 text-sm">{label}</span>
+                                            <span className="font-extrabold text-[#061a3a] text-right text-sm">{val}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        </section>
+                    )}
+                </main>
+            </div>
 
             {chatMission && <ChatModal mission={chatMission} userId={currentUser.id} onClose={() => setChatMission(null)} />}
 
