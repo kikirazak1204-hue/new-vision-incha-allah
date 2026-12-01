@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { getDashboardClient, getBonInterventionParReservation, validerBonIntervention, getDevisReservation, accepterDevis, updateUser } from '../util/api';
 import { STATUT, STATUT_FALLBACK, STATUTS_ACTIFS } from '../constants/statuts';
 import BonInterventionPrint from '../components/BonInterventionPrint';
-import KanariGeoMap from '../components/KanariGeoMap';
+import SuiviMissionLive from '../components/SuiviMissionLive';
 import MesAbonnements from '../components/MesAbonnements';
 import OngletPaiementsClient from '../components/paiements/OngletPaiementsClient';
 import OngletCommandesClient from '../components/paiements/OngletCommandesClient';
@@ -732,6 +732,12 @@ function MissionCardPremium({ m, montant, etatPaiement, aPayer, onBon, onChat, o
                 </div>
             )}
 
+            {['ACCEPTEE', 'EN_COURS'].includes(m?.statut) && (
+                <div className="px-5 sm:px-6 pb-4">
+                    <SuiviMissionLive role="client" mission={m} />
+                </div>
+            )}
+
             {ouvert && (
                 <div className="px-5 sm:px-6 pb-5 space-y-3 text-sm">
                     <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-2">
@@ -831,7 +837,7 @@ function MissionsGestion({ missions, finance, montantAffiche, navigate, onBon, o
                 <button onClick={() => navigate('/')} className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-[#061a3a] rounded-xl text-xs font-bold">+ Nouvelle demande</button>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-3 sticky top-[7.5rem] md:top-16 z-10 shadow-sm">
+            <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-3 sticky top-[9.75rem] md:top-16 z-10 shadow-sm">
                 <input
                     value={recherche}
                     onChange={e => setRecherche(e.target.value)}
@@ -1161,17 +1167,6 @@ export default function DashboardClient() {
                                                         onAvis={() => setRemarqueMission(m)}
                                                         onPayer={() => navigate('/paiement', { state: { reservationId: m.id } })}
                                                     />
-                                                    {m?.statut === 'EN_COURS' && (m?.latitude || m?.latitudeClient || m?.prestataire?.latitude) && (
-                                                        <div className="w-full sm:max-w-xl">
-                                                            <KanariGeoMap
-                                                                clientPosition={{ latitude: m?.latitudeClient ?? m?.latitude, longitude: m?.longitudeClient ?? m?.longitude }}
-                                                                providerPosition={{ latitude: m?.prestataire?.latitude ?? m?.fournisseurLatitude, longitude: m?.prestataire?.longitude ?? m?.fournisseurLongitude }}
-                                                                providerName={m?.prestataire?.nomEntreprise || 'Prestataire'}
-                                                                missionStatus={m?.statut}
-                                                                height={260}
-                                                            />
-                                                        </div>
-                                                    )}
                                                 </div>
                                             );
                                         })}

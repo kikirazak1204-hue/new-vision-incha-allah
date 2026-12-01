@@ -6,6 +6,7 @@ import PortefeuilleFournisseur from '../components/paiements/PortefeuilleFournis
 import OngletCommandesFournisseur from '../components/paiements/OngletCommandesFournisseur';
 import { STATUT, STATUT_FALLBACK, BADGE_PROFIL, STATUTS_TELEPHONE_VISIBLE } from '../constants/statuts';
 import BonInterventionPrint from '../components/BonInterventionPrint';
+import SuiviMissionLive from '../components/SuiviMissionLive';
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -1016,6 +1017,12 @@ function MissionCardFournisseur({ mission, actionLoad, onAccepter, onRefuser, on
                         })}
                     </div>
                     <p className="sm:hidden mt-3 text-center text-xs font-bold text-[#061a3a]">Étape {idx + 1}/6 : {ETAPES_FOURNISSEUR[idx]}</p>
+                </div>
+            )}
+
+            {['ACCEPTEE', 'EN_COURS'].includes(mission.statut) && (
+                <div className="px-5 sm:px-6 pb-4">
+                    <SuiviMissionLive role="fournisseur" mission={mission} />
                 </div>
             )}
 
