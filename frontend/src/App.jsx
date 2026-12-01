@@ -47,14 +47,7 @@ import DashboardClient from './pages/DashboardClient';
 import DashboardFournisseur from './pages/DashboardFournisseur';
 import DashboardAdmin from './pages/AdminDashboard';
 import HistoriquePaiements from './pages/HistoriquePaiements';
-
-function FicheUtilisateur360() {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-700 shadow-sm">
-      Fiche utilisateur 360 en cours de mise à jour.
-    </div>
-  );
-}
+import FicheUtilisateur360 from './components/admin/FicheUtilisateur360';
 
 function hasAdminPrivileges(user) {
   if (!user) return false;
