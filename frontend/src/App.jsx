@@ -6,7 +6,7 @@ import React, { useState, useEffect } from 'react';
 import { Routes, Route, Navigate, NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
 import {
   Home, Briefcase, ShoppingBag, ShoppingCart, User, LogIn, LogOut,
-  Menu, X, Download, ShieldCheck
+  Menu, X, Download, ShieldCheck, IdCard
 } from 'lucide-react';
 
 // Providers & Contexts
@@ -20,6 +20,10 @@ import GlobalLocationBar from './components/GlobalLocationBar';
 import AutoTranslator from './components/AutoTranslator';
 import NotificationsInit from './components/NotificationsInit';
 import OrderTracking from './components/OrderTracking';
+
+// Composants Badges Kanari
+import KanariBadgeGenerator from './components/KanariBadgeGenerator';
+import AdminBadgeOrders from './components/AdminBadgeOrders';
 
 // Pages Publiques & Institutionnelles
 import Accueil from './pages/Accueil';
@@ -90,12 +94,13 @@ function useSessionState() {
   })();
 
   const storedToken = localStorage.getItem('token');
+  const token = auth.token || storedToken || '';
   const currentUser = auth.user || auth.utilisateur || auth.currentUser || storedUser;
-  const isAuthenticated = Boolean(currentUser || auth.token || storedToken);
+  const isAuthenticated = Boolean(currentUser || token);
   const isAdmin = hasAdminPrivileges(currentUser);
   const dashboardPath = resolveDashboardPath(currentUser);
 
-  return { auth, currentUser, isAuthenticated, isAdmin, dashboardPath };
+  return { auth, currentUser, token, isAuthenticated, isAdmin, dashboardPath };
 }
 
 function performLogout(auth, navigate) {
@@ -145,6 +150,40 @@ function AdminRouteGuard({ children }) {
   );
 }
 
+function BadgeGeneratorRoute() {
+  const { currentUser, token, isAuthenticated } = useSessionState();
+  const auth = useAuth() || {};
+
+  if (auth.loading) {
+    return (
+      <div className="flex min-h-[40vh] items-center justify-center text-sm font-bold text-[#061A3A]">
+        Chargement de votre badge...
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+
+  const normalizedUser = currentUser
+    ? {
+        ...currentUser,
+        fullName:
+          currentUser.fullName ||
+          [currentUser.prenom, currentUser.nom].filter(Boolean).join(' ') ||
+          currentUser.nom,
+      }
+    : null;
+
+  return <KanariBadgeGenerator user={normalizedUser} token={token} />;
+}
+
+function AdminBadgeOrdersRoute() {
+  const { token } = useSessionState();
+  return <AdminBadgeOrders token={token} />;
+}
+
 function PremiumNavbar({ showInstallBtn, onInstallApp }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const navigate = useNavigate();
@@ -176,10 +215,14 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#061A3A]/95 text-white shadow-md shadow-[#061A3A]/15 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-        {/* Marque */}
+        {/* Marque avec logo officiel */}
         <Link to="/" className="group flex shrink-0 items-center gap-2.5">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#F2B632] to-[#d99b16] text-base font-black text-[#061A3A] shadow-sm transition-transform duration-150 group-hover:scale-105">
-            K
+          <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-white p-1 shadow-sm transition-transform duration-150 group-hover:scale-105">
+            <img
+              src="/logo-kanari.jpg"
+              alt="Logo Kanari Service"
+              className="h-full w-full object-contain"
+            />
           </span>
           <div className="leading-tight">
             <span className="block text-sm font-black tracking-wide text-white sm:text-base">
@@ -202,6 +245,16 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
           <NavLink to="/produits" className={navLinkClass}>
             <ShoppingBag size={16} /> Boutique
           </NavLink>
+          {isAuthenticated && (
+            <NavLink to="/mon-badge" className={navLinkClass}>
+              <IdCard size={16} /> Badge
+            </NavLink>
+          )}
+          {isAdmin && (
+            <NavLink to="/admin/badges" className={navLinkClass}>
+              <ShieldCheck size={16} /> Badges Admin
+            </NavLink>
+          )}
           <NavLink to="/a-propos" className={navLinkClass}>
             À propos
           </NavLink>
@@ -296,6 +349,16 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
             <NavLink to="/produits" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
               <ShoppingBag size={17} /> Boutique
             </NavLink>
+            {isAuthenticated && (
+              <NavLink to="/mon-badge" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
+                <IdCard size={17} /> Mon Badge
+              </NavLink>
+            )}
+            {isAdmin && (
+              <NavLink to="/admin/badges" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
+                <ShieldCheck size={17} /> Badges Admin
+              </NavLink>
+            )}
             <NavLink to="/a-propos" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
               À propos
             </NavLink>
@@ -424,6 +487,8 @@ export default function App() {
                 <Route path="/paiement" element={<PaiementPage />} />
                 <Route path="/suivi-commande/:missionId" element={<OrderTracking />} />
 
+                <Route path="/mon-badge" element={<BadgeGeneratorRoute />} />
+
                 <Route path="/login" element={<Login />} />
                 <Route path="/register" element={<Register />} />
                 <Route path="/register-utilisateur" element={<RegisterUtilisateur />} />
@@ -462,6 +527,14 @@ export default function App() {
                   element={
                     <AdminRouteGuard>
                       <DashboardAdmin />
+                    </AdminRouteGuard>
+                  }
+                />
+                <Route
+                  path="/admin/badges"
+                  element={
+                    <AdminRouteGuard>
+                      <AdminBadgeOrdersRoute />
                     </AdminRouteGuard>
                   }
                 />

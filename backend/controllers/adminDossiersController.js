@@ -105,7 +105,18 @@ exports.getUser360 = async (req, res) => {
     const totalDocs = docs.length;
     const validDocs = docs.filter((d) => d.statutVerification === 'VALIDE').length;
     const rejectedDocs = docs.filter((d) => d.statutVerification === 'REJETE').length;
-    const kycCompletionPct = totalDocs > 0 ? Math.round((validDocs / totalDocs) * 100) : 0;
+
+    const pf = user.profilFournisseur;
+    const piecesFournisseur = pf
+      ? ['cniRecto', 'cniVerso', 'selfie', 'diplome', 'carteProf'].filter((champ) => Boolean(pf[champ]))
+      : [];
+
+    const kycCompletionPct =
+      totalDocs > 0
+        ? Math.round((validDocs / totalDocs) * 100)
+        : piecesFournisseur.length > 0
+          ? Math.round((piecesFournisseur.length / 5) * 100)
+          : 0;
 
     return res.json({
       success: true,
@@ -115,6 +126,8 @@ exports.getUser360 = async (req, res) => {
           totalDocuments: totalDocs,
           documentsValides: validDocs,
           documentsRejetes: rejectedDocs,
+          piecesFournisseurCount: piecesFournisseur.length,
+          piecesFournisseur,
           kycCompletionPct,
           totalContrats: (user.contrats || []).length,
           totalCandidatures: (user.candidatures || []).length,
