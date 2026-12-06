@@ -4,7 +4,7 @@ import { QRCodeCanvas } from 'qrcode.react';
 const API_BASE_URL =
   import.meta.env?.VITE_API_URL ||
   process.env.REACT_APP_API_URL ||
-  'https://TON-BACKEND.onrender.com';
+  'https://incha-allah-v2.onrender.com';
 
 export default function AdminBadgeOrders({ token }) {
   const [orders, setOrders] = useState([]);
@@ -14,9 +14,11 @@ export default function AdminBadgeOrders({ token }) {
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
 
+  const effectiveToken = token || localStorage.getItem('token') || '';
+
   const authHeaders = {
     'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {}),
   };
 
   const fetchOrders = async () => {
@@ -26,11 +28,19 @@ export default function AdminBadgeOrders({ token }) {
       const response = await fetch(`${API_BASE_URL}/api/badge-orders`, {
         headers: authHeaders,
       });
+      const data = await response.json().catch(() => []);
       if (!response.ok) {
-        throw new Error('Impossible de charger les commandes de badges.');
+        throw new Error(
+          data.message ||
+            `Impossible de charger les commandes de badges (HTTP ${response.status}).`
+        );
       }
-      const data = await response.json();
-      setOrders(Array.isArray(data) ? data : []);
+      const list = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.orders)
+          ? data.orders
+          : [];
+      setOrders(list);
     } catch (err) {
       setError(err.message || 'Erreur réseau.');
     } finally {
@@ -40,7 +50,7 @@ export default function AdminBadgeOrders({ token }) {
 
   useEffect(() => {
     fetchOrders();
-  }, []);
+  }, [effectiveToken]);
 
   const handleMarkPaid = async (orderId) => {
     try {
@@ -53,11 +63,12 @@ export default function AdminBadgeOrders({ token }) {
         }
       );
 
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error('Échec de la validation du paiement.');
+        throw new Error(data.message || 'Échec de la validation du paiement.');
       }
 
-      const { order: updatedOrder } = await response.json();
+      const updatedOrder = data.order || data;
 
       setOrders((prev) =>
         prev.map((item) => (item.id === orderId ? updatedOrder : item))
@@ -86,8 +97,13 @@ export default function AdminBadgeOrders({ token }) {
     return true;
   });
 
+  const baseOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://kanarie.vercel.app';
+
   const verificationUrl = selectedOrder
-    ? `https://kanarie.vercel.app/verify/${selectedOrder.kanariId}?ref=${selectedOrder.promoCode || ''}`
+    ? `${baseOrigin}/badge/${encodeURIComponent(selectedOrder.kanariId)}`
     : '';
 
   return (

@@ -1,12 +1,30 @@
 // ============================================================
-// Fichier : frontend/src/App.jsx — Design Premium & Cohérent
+// Fichier : frontend/src/App.jsx — Kanari Service Premium
 // ============================================================
 
 import React, { useState, useEffect } from 'react';
-import { Routes, Route, Navigate, NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
 import {
-  Home, Briefcase, ShoppingBag, ShoppingCart, User, LogIn, LogOut,
-  Menu, X, Download, ShieldCheck, IdCard
+  Routes,
+  Route,
+  Navigate,
+  NavLink,
+  Link,
+  useNavigate,
+  useLocation,
+} from 'react-router-dom';
+import {
+  Home,
+  Briefcase,
+  ShoppingBag,
+  ShoppingCart,
+  User,
+  LogIn,
+  LogOut,
+  Menu,
+  X,
+  ShieldCheck,
+  IdCard,
+  MapPin,
 } from 'lucide-react';
 
 // Providers & Contexts
@@ -21,9 +39,10 @@ import AutoTranslator from './components/AutoTranslator';
 import NotificationsInit from './components/NotificationsInit';
 import OrderTracking from './components/OrderTracking';
 
-// Composants Badges Kanari
+// Composants Badges & Pilotage Kanari
 import KanariBadgeGenerator from './components/KanariBadgeGenerator';
 import AdminBadgeOrders from './components/AdminBadgeOrders';
+import PartnerDispatchView from './components/PartnerDispatchView';
 
 // Pages Publiques & Institutionnelles
 import Accueil from './pages/Accueil';
@@ -33,6 +52,7 @@ import ServiceDetailPage from './pages/ServiceDetailPage';
 import PanierPage from './pages/PanierPage';
 import ReservationPage from './pages/ReservationPage';
 import PaiementPage from './pages/PaiementPage';
+import BadgeVerifyPage from './pages/BadgeVerifyPage';
 
 // Pages Catalogue & Prestataires
 import VoirProduits from './pages/VoirProduitsPage';
@@ -46,7 +66,7 @@ import Register from './pages/Register';
 import RegisterUtilisateur from './pages/RegisterUtilisateur';
 import RegisterPrestataire from './pages/RegisterPrestataire';
 
-// Dashboards & Espace Sécurisés
+// Dashboards & Espaces Sécurisés
 import DashboardClient from './pages/DashboardClient';
 import DashboardFournisseur from './pages/DashboardFournisseur';
 import DashboardAdmin from './pages/AdminDashboard';
@@ -75,7 +95,7 @@ function useSessionState() {
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
-    const refresh = () => setTick(t => t + 1);
+    const refresh = () => setTick((t) => t + 1);
     window.addEventListener('storage', refresh);
     window.addEventListener('auth-change', refresh);
     return () => {
@@ -86,7 +106,8 @@ function useSessionState() {
 
   const storedUser = (() => {
     try {
-      const raw = localStorage.getItem('user') || localStorage.getItem('utilisateur');
+      const raw =
+        localStorage.getItem('user') || localStorage.getItem('utilisateur');
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
@@ -95,7 +116,8 @@ function useSessionState() {
 
   const storedToken = localStorage.getItem('token');
   const token = auth.token || storedToken || '';
-  const currentUser = auth.user || auth.utilisateur || auth.currentUser || storedUser;
+  const currentUser =
+    auth.user || auth.utilisateur || auth.currentUser || storedUser;
   const isAuthenticated = Boolean(currentUser || token);
   const isAdmin = hasAdminPrivileges(currentUser);
   const dashboardPath = resolveDashboardPath(currentUser);
@@ -184,10 +206,11 @@ function AdminBadgeOrdersRoute() {
   return <AdminBadgeOrders token={token} />;
 }
 
-function PremiumNavbar({ showInstallBtn, onInstallApp }) {
+function PremiumNavbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const navigate = useNavigate();
-  const { auth, currentUser, isAuthenticated, isAdmin, dashboardPath } = useSessionState();
+  const { auth, currentUser, isAuthenticated, isAdmin, dashboardPath } =
+    useSessionState();
   const { panier } = usePanier() || {};
 
   const nbArticles = Array.isArray(panier)
@@ -213,11 +236,11 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
     : 'Mon Espace';
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#061A3A]/95 text-white shadow-md shadow-[#061A3A]/15 backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#061A3A]/95 text-white shadow-lg shadow-[#061A3A]/15 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-        {/* Marque avec logo officiel */}
+        {/* Marque officielle Kanari */}
         <Link to="/" className="group flex shrink-0 items-center gap-2.5">
-          <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-white p-1 shadow-sm transition-transform duration-150 group-hover:scale-105">
+          <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl border border-[#F2B632]/40 bg-white p-1 shadow-sm transition-transform duration-150 group-hover:scale-105">
             <img
               src="/logo-kanari.jpg"
               alt="Logo Kanari Service"
@@ -228,14 +251,17 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
             <span className="block text-sm font-black tracking-wide text-white sm:text-base">
               KANARI <span className="text-[#F2B632]">SERVICE</span>
             </span>
-            <span className="hidden text-[11px] font-medium text-blue-200/80 sm:block">
+            <span className="hidden text-[11px] font-medium text-amber-100/80 sm:block">
               Niamey • Services &amp; Boutique
             </span>
           </div>
         </Link>
 
         {/* Navigation principale (Desktop) */}
-        <nav className="hidden items-center gap-1 lg:flex" aria-label="Navigation principale">
+        <nav
+          className="hidden items-center gap-1 lg:flex"
+          aria-label="Navigation principale"
+        >
           <NavLink to="/" end className={navLinkClass}>
             <Home size={16} /> Accueil
           </NavLink>
@@ -251,9 +277,14 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
             </NavLink>
           )}
           {isAdmin && (
-            <NavLink to="/admin/badges" className={navLinkClass}>
-              <ShieldCheck size={16} /> Badges Admin
-            </NavLink>
+            <>
+              <NavLink to="/admin/badges" className={navLinkClass}>
+                <ShieldCheck size={16} /> Badges Admin
+              </NavLink>
+              <NavLink to="/admin/partenaires" className={navLinkClass}>
+                <MapPin size={16} /> Partenaires
+              </NavLink>
+            </>
           )}
           <NavLink to="/a-propos" className={navLinkClass}>
             À propos
@@ -314,19 +345,9 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
             <AutoTranslator />
           </div>
 
-          {showInstallBtn && (
-            <button
-              type="button"
-              onClick={onInstallApp}
-              className="hidden h-10 items-center gap-1.5 rounded-xl border border-[#F2B632]/40 bg-[#F2B632]/10 px-3 text-xs font-extrabold text-[#F2B632] transition hover:bg-[#F2B632]/20 2xl:inline-flex"
-            >
-              <Download size={14} /> Installer
-            </button>
-          )}
-
           <button
             type="button"
-            onClick={() => setMobileMenuOpen(prev => !prev)}
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
             className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-white transition hover:bg-white/10 lg:hidden"
             aria-label="Ouvrir le menu"
             aria-expanded={mobileMenuOpen}
@@ -340,26 +361,60 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
       {mobileMenuOpen && (
         <div className="border-t border-white/10 bg-[#061A3A] px-4 py-4 shadow-xl lg:hidden">
           <div className="mx-auto flex max-w-3xl flex-col gap-1.5">
-            <NavLink to="/" end className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
+            <NavLink
+              to="/"
+              end
+              className={navLinkClass}
+              onClick={() => setMobileMenuOpen(false)}
+            >
               <Home size={17} /> Accueil
             </NavLink>
-            <NavLink to="/selection" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
+            <NavLink
+              to="/selection"
+              className={navLinkClass}
+              onClick={() => setMobileMenuOpen(false)}
+            >
               <Briefcase size={17} /> Services
             </NavLink>
-            <NavLink to="/produits" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
+            <NavLink
+              to="/produits"
+              className={navLinkClass}
+              onClick={() => setMobileMenuOpen(false)}
+            >
               <ShoppingBag size={17} /> Boutique
             </NavLink>
             {isAuthenticated && (
-              <NavLink to="/mon-badge" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
+              <NavLink
+                to="/mon-badge"
+                className={navLinkClass}
+                onClick={() => setMobileMenuOpen(false)}
+              >
                 <IdCard size={17} /> Mon Badge
               </NavLink>
             )}
             {isAdmin && (
-              <NavLink to="/admin/badges" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
-                <ShieldCheck size={17} /> Badges Admin
-              </NavLink>
+              <>
+                <NavLink
+                  to="/admin/badges"
+                  className={navLinkClass}
+                  onClick={() => setMobileMenuOpen(false)}
+                >
+                  <ShieldCheck size={17} /> Badges Admin
+                </NavLink>
+                <NavLink
+                  to="/admin/partenaires"
+                  className={navLinkClass}
+                  onClick={() => setMobileMenuOpen(false)}
+                >
+                  <MapPin size={17} /> Partenaires &amp; Carte
+                </NavLink>
+              </>
             )}
-            <NavLink to="/a-propos" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
+            <NavLink
+              to="/a-propos"
+              className={navLinkClass}
+              onClick={() => setMobileMenuOpen(false)}
+            >
               À propos
             </NavLink>
 
@@ -372,7 +427,9 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
                     className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#123D72] px-4 py-2.5 text-sm font-extrabold text-white ring-1 ring-white/15"
                   >
                     <User size={17} className="text-[#F2B632]" />
-                    {isAdmin ? `Espace Admin • ${displayName}` : `Mon Espace • ${displayName}`}
+                    {isAdmin
+                      ? `Espace Admin • ${displayName}`
+                      : `Mon Espace • ${displayName}`}
                   </Link>
                   <button
                     type="button"
@@ -395,20 +452,8 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="pt-1">
               <AutoTranslator />
-              {showInstallBtn && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onInstallApp();
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#F2B632]/40 bg-[#F2B632]/10 px-3 py-2 text-xs font-extrabold text-[#F2B632]"
-                >
-                  <Download size={14} /> Installer l&apos;application
-                </button>
-              )}
             </div>
           </div>
         </div>
@@ -417,56 +462,63 @@ function PremiumNavbar({ showInstallBtn, onInstallApp }) {
   );
 }
 
+function MobileBottomNav() {
+  const { isAuthenticated, dashboardPath } = useSessionState();
+  const { panier } = usePanier() || {};
+
+  const nbArticles = Array.isArray(panier)
+    ? panier.reduce((acc, item) => acc + (Number(item.quantite) || 1), 0)
+    : 0;
+
+  const itemClass = ({ isActive }) =>
+    `flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-bold transition ${
+      isActive ? 'text-[#061A3A]' : 'text-slate-500 hover:text-[#061A3A]'
+    }`;
+
+  return (
+    <nav
+      aria-label="Navigation rapide mobile"
+      className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden"
+    >
+      <div className="mx-auto grid max-w-md grid-cols-4">
+        <NavLink to="/" end className={itemClass}>
+          <Home size={18} />
+          <span>Accueil</span>
+        </NavLink>
+        <NavLink to="/selection" className={itemClass}>
+          <Briefcase size={18} />
+          <span>Services</span>
+        </NavLink>
+        <NavLink to="/produits" className={itemClass}>
+          <div className="relative">
+            <ShoppingBag size={18} />
+            {nbArticles > 0 && (
+              <span className="absolute -right-2.5 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#F2B632] px-1 text-[10px] font-black text-[#061A3A]">
+                {nbArticles}
+              </span>
+            )}
+          </div>
+          <span>Boutique</span>
+        </NavLink>
+        <NavLink
+          to={isAuthenticated ? dashboardPath : '/login'}
+          className={itemClass}
+        >
+          <User size={18} />
+          <span>{isAuthenticated ? 'Espace' : 'Compte'}</span>
+        </NavLink>
+      </div>
+    </nav>
+  );
+}
+
 export default function App() {
-  const [deferredPrompt, setDeferredPrompt] = useState(null);
-  const [showInstallBtn, setShowInstallBtn] = useState(false);
-
-  useEffect(() => {
-    const registerSW = () => {
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker
-          .register('/sw.js')
-          .then(() => console.log('✅ Service Worker Kanari enregistré avec succès !'))
-          .catch(err => console.error('❌ Erreur Service Worker:', err));
-      }
-    };
-
-    if (document.readyState === 'complete') {
-      registerSW();
-    } else {
-      window.addEventListener('load', registerSW);
-    }
-
-    const handleBeforeInstallPrompt = e => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-      setShowInstallBtn(true);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-
-    return () => {
-      window.removeEventListener('load', registerSW);
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    };
-  }, []);
-
-  const handleInstallApp = async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setDeferredPrompt(null);
-      setShowInstallBtn(false);
-    }
-  };
-
   return (
     <AuthProvider>
       <PanierProvider>
         <NavigationProvider>
-          <div className="min-h-screen bg-[#F4F6F9] font-sans text-slate-900 antialiased selection:bg-[#F2B632]/30 selection:text-[#061A3A]">
-            <PremiumNavbar showInstallBtn={showInstallBtn} onInstallApp={handleInstallApp} />
+          <div className="min-h-screen bg-[#F4F6F9] pb-16 font-sans text-slate-900 antialiased selection:bg-[#F2B632]/30 selection:text-[#061A3A] lg:pb-0">
+            <PremiumNavbar />
             <GlobalLocationBar />
             <NotificationsInit />
 
@@ -478,21 +530,40 @@ export default function App() {
                 <Route path="/selection" element={<ServiceSelectionPage />} />
                 <Route path="/service/:id" element={<ServiceDetailPage />} />
                 <Route path="/produits" element={<VoirProduits />} />
-                <Route path="/produits/:fournisseurId" element={<ProduitsParFournisseur />} />
-                <Route path="/produits/service/:serviceId" element={<ProduitsParService />} />
-                <Route path="/fournisseur-profil/:id?" element={<FournisseurProfilePage />} />
+                <Route
+                  path="/produits/:fournisseurId"
+                  element={<ProduitsParFournisseur />}
+                />
+                <Route
+                  path="/produits/service/:serviceId"
+                  element={<ProduitsParService />}
+                />
+                <Route
+                  path="/fournisseur-profil/:id?"
+                  element={<FournisseurProfilePage />}
+                />
 
                 <Route path="/panier" element={<PanierPage />} />
                 <Route path="/reservation" element={<ReservationPage />} />
                 <Route path="/paiement" element={<PaiementPage />} />
-                <Route path="/suivi-commande/:missionId" element={<OrderTracking />} />
+                <Route
+                  path="/suivi-commande/:missionId"
+                  element={<OrderTracking />}
+                />
 
                 <Route path="/mon-badge" element={<BadgeGeneratorRoute />} />
+                <Route path="/badge/:kanariId" element={<BadgeVerifyPage />} />
 
                 <Route path="/login" element={<Login />} />
                 <Route path="/register" element={<Register />} />
-                <Route path="/register-utilisateur" element={<RegisterUtilisateur />} />
-                <Route path="/register-prestataire" element={<RegisterPrestataire />} />
+                <Route
+                  path="/register-utilisateur"
+                  element={<RegisterUtilisateur />}
+                />
+                <Route
+                  path="/register-prestataire"
+                  element={<RegisterPrestataire />}
+                />
 
                 <Route
                   path="/dashboard-client"
@@ -510,7 +581,10 @@ export default function App() {
                     </ProtectedRoute>
                   }
                 />
-                <Route path="/dashboard/client" element={<Navigate to="/dashboard-client" replace />} />
+                <Route
+                  path="/dashboard/client"
+                  element={<Navigate to="/dashboard-client" replace />}
+                />
 
                 <Route
                   path="/dashboard-fournisseur"
@@ -520,7 +594,12 @@ export default function App() {
                     </ProtectedRoute>
                   }
                 />
-                <Route path="/dashboard/fournisseur" element={<Navigate to="/dashboard-fournisseur" replace />} />
+                <Route
+                  path="/dashboard/fournisseur"
+                  element={
+                    <Navigate to="/dashboard-fournisseur" replace />
+                  }
+                />
 
                 <Route
                   path="/admin"
@@ -539,6 +618,14 @@ export default function App() {
                   }
                 />
                 <Route
+                  path="/admin/partenaires"
+                  element={
+                    <AdminRouteGuard>
+                      <PartnerDispatchView />
+                    </AdminRouteGuard>
+                  }
+                />
+                <Route
                   path="/admin/utilisateurs/:id/360"
                   element={
                     <AdminRouteGuard>
@@ -550,6 +637,8 @@ export default function App() {
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </main>
+
+            <MobileBottomNav />
           </div>
         </NavigationProvider>
       </PanierProvider>

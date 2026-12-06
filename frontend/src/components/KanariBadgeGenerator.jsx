@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { QRCodeCanvas } from 'qrcode.react';
 
 const API_BASE_URL =
   import.meta.env?.VITE_API_URL ||
   process.env.REACT_APP_API_URL ||
-  'https://TON-BACKEND.onrender.com';
+  'https://incha-allah-v2.onrender.com';
 
 const SUPPORT_PRICES = {
   'Carte PVC Rigide (85,6 × 54 mm)': 2500,
@@ -12,12 +13,28 @@ const SUPPORT_PRICES = {
   'Impression Papier Photo / A4': 1000,
 };
 
+function isAdminAccount(user) {
+  if (!user) return false;
+  return (
+    user.isAdmin === true ||
+    String(user.role || '').toLowerCase() === 'admin' ||
+    Boolean(user.roleAdmin) ||
+    Boolean(user.habilitationAdmin)
+  );
+}
+
 export default function KanariBadgeGenerator({ user, token }) {
-  const [fullName, setFullName] = useState(user?.fullName || 'Alassane Moussa');
+  const isAdmin = isAdminAccount(user);
+
+  const [fullName, setFullName] = useState(user?.fullName || user?.nom || '');
   const [role, setRole] = useState(user?.badgeRole || 'Partenaire Certifié');
-  const [category, setCategory] = useState(user?.category || 'Électricité & Maintenance');
-  const [promoCode, setPromoCode] = useState(user?.promoCode || 'KANARI-VIP26');
-  const [kanariId, setKanariId] = useState(user?.kanariId || 'KNR-2026-084');
+  const [category, setCategory] = useState(
+    user?.category || user?.serviceNom || 'Service Kanari'
+  );
+  const [promoCode, setPromoCode] = useState(
+    user?.promoCode || `KANARI-${user?.id || 'PRO'}`
+  );
+  const [kanariId, setKanariId] = useState(user?.kanariId || '');
   const [supportType, setSupportType] = useState('Carte PVC Rigide (85,6 × 54 mm)');
   const [orderSent, setOrderSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -25,25 +42,36 @@ export default function KanariBadgeGenerator({ user, token }) {
 
   useEffect(() => {
     if (!user) return;
-    if (user.fullName) setFullName(user.fullName);
+    const resolvedName =
+      user.fullName ||
+      [user.prenom, user.nom].filter(Boolean).join(' ') ||
+      user.nom ||
+      '';
+    if (resolvedName) setFullName(resolvedName);
     if (user.badgeRole) setRole(user.badgeRole);
-    if (user.category) setCategory(user.category);
+    if (user.category || user.serviceNom) {
+      setCategory(user.category || user.serviceNom);
+    }
     if (user.promoCode) setPromoCode(user.promoCode);
     if (user.kanariId) setKanariId(user.kanariId);
   }, [user]);
 
-  const canPrintDirectly =
-    user?.isAdmin === true ||
-    user?.role === 'admin' ||
-    user?.roleAdmin === true ||
-    user?.habilitationAdmin === true ||
-    user?.badgePaid === true;
+  const canPrintDirectly = isAdmin || user?.badgePaid === true;
+  const activeAuthToken = token || localStorage.getItem('token') || '';
 
-  const verificationUrl = `https://kanarie.vercel.app/verify/${kanariId}?ref=${promoCode}`;
+  const baseOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://kanarie.vercel.app';
+
+  const qrTargetPath = kanariId
+    ? `/badge/${encodeURIComponent(kanariId)}`
+    : '/a-propos';
+  const verificationUrl = `${baseOrigin}${qrTargetPath}`;
   const selectedAmount = SUPPORT_PRICES[supportType] ?? 1500;
 
   const handleDirectPrint = () => {
-    if (!canPrintDirectly) return;
+    if (!canPrintDirectly || !kanariId) return;
     window.print();
   };
 
@@ -52,15 +80,20 @@ export default function KanariBadgeGenerator({ user, token }) {
       setSubmitting(true);
       setErrorMsg('');
 
+      if (!fullName.trim() || !category.trim() || !promoCode.trim()) {
+        throw new Error(
+          'Les informations du compte (nom, domaine/service et code) sont requises.'
+        );
+      }
+
       const response = await fetch(`${API_BASE_URL}/api/badge-orders`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(activeAuthToken ? { Authorization: `Bearer ${activeAuthToken}` } : {}),
         },
         body: JSON.stringify({
-          userId: user?.id || null,
-          kanariId,
+          ...(kanariId ? { kanariId: kanariId.trim() } : {}),
           fullName: fullName.trim(),
           badgeRole: role,
           category: category.trim(),
@@ -87,7 +120,7 @@ export default function KanariBadgeGenerator({ user, token }) {
   };
 
   const downloadBadgePNG = () => {
-    if (!canPrintDirectly) return;
+    if (!canPrintDirectly || !kanariId) return;
 
     const canvas = document.createElement('canvas');
     const width = 650;
@@ -167,7 +200,7 @@ export default function KanariBadgeGenerator({ user, token }) {
       ctx.fillText(`ID OFFICIEL : ${kanariId}  •  kanarie.vercel.app`, width / 2, 925);
 
       const link = document.createElement('a');
-      link.download = `Badge-Kanari-${fullName.replace(/\s+/g, '_')}.png`;
+      link.download = `Badge-Kanari-${fullName.replace(/\s+/g, '_') || kanariId}.png`;
       link.href = canvas.toDataURL('image/png');
       link.click();
     };
@@ -199,19 +232,45 @@ export default function KanariBadgeGenerator({ user, token }) {
         }
       `}</style>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2rem', padding: '1.5rem', justifyContent: 'center' }}>
-        {/* Formulaire et boutons */}
-        <div style={{ flex: '1 1 320px', maxWidth: '420px', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '2rem',
+          padding: '1.5rem',
+          justifyContent: 'center',
+        }}
+      >
+        {/* Formulaire verrouillé et commande */}
+        <div
+          style={{
+            flex: '1 1 320px',
+            maxWidth: '420px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '1rem',
+          }}
+        >
           <h2 style={{ color: '#071936', margin: 0 }}>Badge Officiel Kanari</h2>
+          <p style={{ margin: 0, fontSize: '13px', color: '#475569' }}>
+            Le QR code renvoie vers la fiche officielle vérifiée du membre/partenaire (consultation publique en lecture seule).
+          </p>
 
           <label>
-            <strong>Nom & Prénom :</strong>
+            <strong>Nom &amp; Prénom :</strong>
             <input
               type="text"
               value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              disabled={!canPrintDirectly && Boolean(user?.fullName)}
-              style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+              onChange={(e) => isAdmin && setFullName(e.target.value)}
+              disabled={!isAdmin}
+              style={{
+                width: '100%',
+                padding: '10px',
+                marginTop: '4px',
+                borderRadius: '8px',
+                border: '1px solid #cbd5e1',
+                backgroundColor: isAdmin ? '#ffffff' : '#f1f5f9',
+              }}
             />
           </label>
 
@@ -219,8 +278,16 @@ export default function KanariBadgeGenerator({ user, token }) {
             <strong>Rôle / Statut Valorisant :</strong>
             <select
               value={role}
-              onChange={(e) => setRole(e.target.value)}
-              style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+              onChange={(e) => isAdmin && setRole(e.target.value)}
+              disabled={!isAdmin}
+              style={{
+                width: '100%',
+                padding: '10px',
+                marginTop: '4px',
+                borderRadius: '8px',
+                border: '1px solid #cbd5e1',
+                backgroundColor: isAdmin ? '#ffffff' : '#f1f5f9',
+              }}
             >
               <option value="Partenaire Certifié">Partenaire Certifié</option>
               <option value="Prestataire Vérifié">Prestataire Vérifié</option>
@@ -232,12 +299,20 @@ export default function KanariBadgeGenerator({ user, token }) {
           </label>
 
           <label>
-            <strong>Domaine / Spécialité :</strong>
+            <strong>Domaine / Spécialité officielle :</strong>
             <input
               type="text"
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+              onChange={(e) => isAdmin && setCategory(e.target.value)}
+              disabled={!isAdmin}
+              style={{
+                width: '100%',
+                padding: '10px',
+                marginTop: '4px',
+                borderRadius: '8px',
+                border: '1px solid #cbd5e1',
+                backgroundColor: isAdmin ? '#ffffff' : '#f1f5f9',
+              }}
             />
           </label>
 
@@ -246,9 +321,17 @@ export default function KanariBadgeGenerator({ user, token }) {
             <input
               type="text"
               value={promoCode}
-              onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-              disabled={!canPrintDirectly}
-              style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 'bold' }}
+              onChange={(e) => isAdmin && setPromoCode(e.target.value.toUpperCase())}
+              disabled={!isAdmin}
+              style={{
+                width: '100%',
+                padding: '10px',
+                marginTop: '4px',
+                borderRadius: '8px',
+                border: '1px solid #cbd5e1',
+                fontWeight: 'bold',
+                backgroundColor: isAdmin ? '#ffffff' : '#f1f5f9',
+              }}
             />
           </label>
 
@@ -257,33 +340,61 @@ export default function KanariBadgeGenerator({ user, token }) {
             <select
               value={supportType}
               onChange={(e) => setSupportType(e.target.value)}
-              style={{ width: '100%', padding: '10px', marginTop: '4px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+              style={{
+                width: '100%',
+                padding: '10px',
+                marginTop: '4px',
+                borderRadius: '8px',
+                border: '1px solid #cbd5e1',
+              }}
             >
-              <option value="Carte PVC Rigide (85,6 × 54 mm)">Carte PVC Rigide (85,6 × 54 mm) — 2 500 FCFA</option>
-              <option value="Badge Plastifié + Cordon Tour de Cou">Badge Plastifié + Cordon Tour de Cou — 1 500 FCFA</option>
-              <option value="Impression Papier Photo / A4">Impression Papier Photo / A4 — 1 000 FCFA</option>
+              <option value="Carte PVC Rigide (85,6 × 54 mm)">
+                Carte PVC Rigide (85,6 × 54 mm) — 2 500 FCFA
+              </option>
+              <option value="Badge Plastifié + Cordon Tour de Cou">
+                Badge Plastifié + Cordon Tour de Cou — 1 500 FCFA
+              </option>
+              <option value="Impression Papier Photo / A4">
+                Impression Papier Photo / A4 — 1 000 FCFA
+              </option>
             </select>
           </label>
 
           {errorMsg && (
-            <div style={{ padding: '10px', borderRadius: '8px', backgroundColor: '#fee2e2', color: '#991b1b', fontSize: '13px' }}>
+            <div
+              style={{
+                padding: '10px',
+                borderRadius: '8px',
+                backgroundColor: '#fee2e2',
+                color: '#991b1b',
+                fontSize: '13px',
+              }}
+            >
               {errorMsg}
             </div>
           )}
 
           {canPrintDirectly ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '8px' }}>
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px',
+                marginTop: '8px',
+              }}
+            >
               <button
                 type="button"
+                disabled={!kanariId}
                 onClick={handleDirectPrint}
                 style={{
                   padding: '14px',
-                  backgroundColor: '#d4af37',
+                  backgroundColor: kanariId ? '#d4af37' : '#cbd5e1',
                   color: '#071936',
                   fontWeight: 'bold',
                   border: 'none',
                   borderRadius: '10px',
-                  cursor: 'pointer',
+                  cursor: kanariId ? 'pointer' : 'not-allowed',
                   fontSize: '16px',
                 }}
               >
@@ -292,6 +403,7 @@ export default function KanariBadgeGenerator({ user, token }) {
 
               <button
                 type="button"
+                disabled={!kanariId}
                 onClick={downloadBadgePNG}
                 style={{
                   padding: '12px',
@@ -300,7 +412,7 @@ export default function KanariBadgeGenerator({ user, token }) {
                   fontWeight: 'bold',
                   border: '2px solid #071936',
                   borderRadius: '10px',
-                  cursor: 'pointer',
+                  cursor: kanariId ? 'pointer' : 'not-allowed',
                   fontSize: '14px',
                 }}
               >
@@ -308,7 +420,14 @@ export default function KanariBadgeGenerator({ user, token }) {
               </button>
             </div>
           ) : (
-            <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div
+              style={{
+                marginTop: '8px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px',
+              }}
+            >
               <button
                 type="button"
                 disabled={submitting}
@@ -324,7 +443,9 @@ export default function KanariBadgeGenerator({ user, token }) {
                   fontSize: '16px',
                 }}
               >
-                {submitting ? 'Enregistrement...' : `Commander mon badge (${selectedAmount} FCFA)`}
+                {submitting
+                  ? 'Enregistrement...'
+                  : `Commander mon badge (${selectedAmount} FCFA)`}
               </button>
 
               {orderSent && (
@@ -338,10 +459,27 @@ export default function KanariBadgeGenerator({ user, token }) {
                     fontSize: '13px',
                   }}
                 >
-                  <strong>Demande enregistrée :</strong> Référence <code>{kanariId}</code> ({supportType} — {selectedAmount} FCFA). L'impression officielle est effectuée après validation du paiement par l'administration Kanari.
+                  <strong>Demande enregistrée :</strong> Référence{' '}
+                  <code>{kanariId}</code> ({supportType} — {selectedAmount} FCFA).
+                  L&apos;impression officielle est effectuée après validation du
+                  paiement par l&apos;administration Kanari.
                 </div>
               )}
             </div>
+          )}
+
+          {kanariId && (
+            <Link
+              to={`/badge/${encodeURIComponent(kanariId)}`}
+              style={{
+                fontSize: '13px',
+                fontWeight: 'bold',
+                color: '#071936',
+                textDecoration: 'underline',
+              }}
+            >
+              Voir la fiche publique du badge ({kanariId})
+            </Link>
           )}
         </div>
 
@@ -359,11 +497,24 @@ export default function KanariBadgeGenerator({ user, token }) {
             boxShadow: '0 15px 35px rgba(7, 25, 54, 0.35)',
           }}
         >
-          <div style={{ background: '#ffffff', borderRadius: '12px', padding: '10px', width: '160px', margin: '0 auto 14px' }}>
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: '12px',
+              padding: '10px',
+              width: '160px',
+              margin: '0 auto 14px',
+            }}
+          >
             <img
               src="/logo-kanari.jpg"
               alt="Logo Kanari Service"
-              style={{ width: '100%', height: 'auto', display: 'block', objectFit: 'contain' }}
+              style={{
+                width: '100%',
+                height: 'auto',
+                display: 'block',
+                objectFit: 'contain',
+              }}
             />
           </div>
 
@@ -380,14 +531,37 @@ export default function KanariBadgeGenerator({ user, token }) {
               marginBottom: '12px',
             }}
           >
-            {role.toUpperCase()}
+            {(role || 'Partenaire Certifié').toUpperCase()}
           </div>
 
-          <h3 style={{ margin: '6px 0 4px', fontSize: '21px', letterSpacing: '0.5px' }}>{fullName.toUpperCase()}</h3>
-          <p style={{ margin: '0 0 16px', fontSize: '13px', color: '#cbd5e1' }}>{category}</p>
+          <h3
+            style={{
+              margin: '6px 0 4px',
+              fontSize: '21px',
+              letterSpacing: '0.5px',
+            }}
+          >
+            {(fullName || 'MEMBRE KANARI').toUpperCase()}
+          </h3>
+          <p style={{ margin: '0 0 16px', fontSize: '13px', color: '#cbd5e1' }}>
+            {category}
+          </p>
 
-          <div style={{ background: '#ffffff', padding: '12px', borderRadius: '14px', display: 'inline-block', marginBottom: '16px' }}>
-            <QRCodeCanvas id="kanari-qr-hidden" value={verificationUrl} size={145} level="H" />
+          <div
+            style={{
+              background: '#ffffff',
+              padding: '12px',
+              borderRadius: '14px',
+              display: 'inline-block',
+              marginBottom: '16px',
+            }}
+          >
+            <QRCodeCanvas
+              id="kanari-qr-hidden"
+              value={verificationUrl}
+              size={145}
+              level="H"
+            />
           </div>
 
           <div
@@ -399,12 +573,23 @@ export default function KanariBadgeGenerator({ user, token }) {
               marginBottom: '12px',
             }}
           >
-            <div style={{ fontSize: '10px', color: '#facc15', letterSpacing: '1px' }}>CODE VALORISANT & PARRAINAGE</div>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', fontFamily: 'monospace', marginTop: '2px' }}>{promoCode}</div>
+            <div style={{ fontSize: '10px', color: '#facc15', letterSpacing: '1px' }}>
+              CODE VALORISANT &amp; PARRAINAGE
+            </div>
+            <div
+              style={{
+                fontSize: '18px',
+                fontWeight: 'bold',
+                fontFamily: 'monospace',
+                marginTop: '2px',
+              }}
+            >
+              {promoCode}
+            </div>
           </div>
 
           <div style={{ fontSize: '11px', color: '#94a3b8' }}>
-            ID: {kanariId} • kanarie.vercel.app
+            {kanariId ? `ID: ${kanariId}` : 'ID généré à la commande'} • kanarie.vercel.app
           </div>
         </div>
       </div>

@@ -21,12 +21,13 @@ const { ServiceBranche, FournisseurBranche } = require('./BranchesModels');
 // Correction de la casse pour Render (h minuscule correspondant au fichier Git)
 const SettingHistory = require('./Settinghistory');
 
-// Nouveaux modèles : Dossier, KYC, Contrats, Recrutement & Audit
+// Nouveaux modèles : Dossier, KYC, Contrats, Recrutement, Audit & Badges
 const Dossier = require('./Dossier');
 const Document = require('./Document');
 const Contrat = require('./Contrat');
 const Recrutement = require('./Recrutement');
 const AuditLog = require('./AuditLog');
+const BadgeOrder = require('./BadgeOrder')(sequelize);
 
 // 2. Définition des associations
 
@@ -155,6 +156,10 @@ User.hasMany(AuditLog, { foreignKey: 'targetUserId', as: 'historiqueActions' });
 AuditLog.belongsTo(User, { foreignKey: 'targetUserId', as: 'utilisateurCible' });
 AuditLog.belongsTo(User, { foreignKey: 'adminId', as: 'administrateur' });
 
+// Commandes de Badges Kanari
+User.hasMany(BadgeOrder, { foreignKey: 'userId', as: 'badgeOrders', constraints: false });
+BadgeOrder.belongsTo(User, { foreignKey: 'userId', as: 'userBadgeOrder', constraints: false });
+
 // 3. Export global
 module.exports = {
   sequelize,
@@ -185,4 +190,5 @@ module.exports = {
   Contrat,
   Recrutement,
   AuditLog,
+  BadgeOrder,
 };

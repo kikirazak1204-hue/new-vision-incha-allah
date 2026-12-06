@@ -4,16 +4,19 @@
 
 import React, { useEffect, useState } from 'react';
 import { Bell, BellOff, Volume2, VolumeX, Smartphone, X } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   getNotifPrefs,
   saveNotifPrefs,
   requestSystemNotificationPermission,
   unlockNotificationAudioOnInteraction,
   playAppleChime,
+  notifyMissionReceived,
+  notifyProductAdded,
 } from '../utils/smartNotifier';
 
 export default function NotificationsInit() {
+  const location = useLocation();
   const [prefs, setPrefs] = useState(() => getNotifPrefs());
   const [permission, setPermission] = useState(() =>
     typeof window !== 'undefined' && 'Notification' in window
@@ -32,15 +35,32 @@ export default function NotificationsInit() {
     const onPrefsChange = (e) => {
       setPrefs(e.detail);
     };
+    const onMissionEvent = (e) => {
+      if (e.detail) {
+        notifyMissionReceived(e.detail);
+      }
+    };
+    const onProductEvent = (e) => {
+      const detail = e.detail || {};
+      notifyProductAdded({
+        ...detail,
+        onBoutiquePage:
+          detail.onBoutiquePage ?? location.pathname.startsWith('/produits'),
+      });
+    };
 
     window.addEventListener('kanari-toast', onToast);
     window.addEventListener('kanari-notif-prefs-change', onPrefsChange);
+    window.addEventListener('kanari-mission-received', onMissionEvent);
+    window.addEventListener('kanari-product-added', onProductEvent);
 
     return () => {
       window.removeEventListener('kanari-toast', onToast);
       window.removeEventListener('kanari-notif-prefs-change', onPrefsChange);
+      window.removeEventListener('kanari-mission-received', onMissionEvent);
+      window.removeEventListener('kanari-product-added', onProductEvent);
     };
-  }, []);
+  }, [location.pathname]);
 
   useEffect(() => {
     if (!toast) return;
@@ -64,9 +84,24 @@ export default function NotificationsInit() {
     }
   };
 
+  const handleTestMission = () => {
+    notifyMissionReceived({
+      missionId: 'TEST-101',
+      titre: 'Dépannage électrique',
+      quartier: 'Plateau, Niamey',
+      montant: 15000,
+    });
+  };
+
+  const handleTestProduct = () => {
+    notifyProductAdded({
+      productName: 'Disjoncteur 32A',
+      onBoutiquePage: false,
+    });
+  };
+
   return (
     <>
-      {/* Bandeau discret de notification en cours */}
       {toast && (
         <div className="fixed bottom-16 right-4 z-50 max-w-sm rounded-2xl border border-amber-400/40 bg-[#061A3A] p-3.5 text-white shadow-xl">
           <div className="flex items-start justify-between gap-2">
@@ -97,7 +132,6 @@ export default function NotificationsInit() {
         </div>
       )}
 
-      {/* Petit bouton discret en bas à droite */}
       <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2">
         {panelOpen && (
           <div className="w-72 rounded-2xl border border-slate-200 bg-white p-4 text-slate-800 shadow-2xl">
@@ -151,6 +185,23 @@ export default function NotificationsInit() {
                 </span>
                 <span className="font-bold">{prefs.vibrateEnabled ? 'Activée' : 'Désactivée'}</span>
               </button>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleTestMission}
+                  className="rounded-lg bg-[#061A3A] px-2 py-1.5 text-[11px] font-bold text-[#F2B632]"
+                >
+                  Test Mission
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestProduct}
+                  className="rounded-lg border border-slate-300 px-2 py-1.5 text-[11px] font-bold text-[#061A3A]"
+                >
+                  Test Produit
+                </button>
+              </div>
 
               <p className="text-[11px] text-slate-500">
                 Mode intelligent : les ajouts de produits sont regroupés et silencieux entre 22h et 6h.

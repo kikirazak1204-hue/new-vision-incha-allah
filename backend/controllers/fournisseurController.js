@@ -11,9 +11,14 @@ const getFournisseurConnecte = async (req, res) => {
             include: [
                 { model: Service, as: 'serviceFournisseur' },
                 { model: Produit, as: 'produitsFournisseur' },
-                { model: User, as: 'userFournisseur', attributes: ['id', 'nom', 'prenom', 'ville', 'email', 'telephone'] },
                 {
-                    model: Facture, as: 'facturesFournisseur',
+                    model: User,
+                    as: 'userFournisseur',
+                    attributes: ['id', 'nom', 'prenom', 'ville', 'email', 'telephone', 'statut_compte']
+                },
+                {
+                    model: Facture,
+                    as: 'facturesFournisseur',
                     include: [
                         { model: Commande, as: 'factureCommande' },
                         { model: User, as: 'factureClient' }
@@ -47,7 +52,20 @@ const createFournisseur = async (req, res) => {
             return res.status(401).json({ success: false, message: 'Utilisateur non authentifié.' });
         }
         if (!serviceId || !nomEntreprise) {
-            return res.status(400).json({ success: false, message: 'Le service et le nom professionnel sont obligatoires.' });
+            return res.status(400).json({
+                success: false,
+                message: 'Le service et le nom professionnel sont obligatoires.'
+            });
+        }
+
+        const parsedServiceId = parseInt(serviceId, 10);
+        if (Number.isNaN(parsedServiceId)) {
+            return res.status(400).json({ success: false, message: 'Identifiant de service invalide.' });
+        }
+
+        const serviceExists = await Service.findByPk(parsedServiceId);
+        if (!serviceExists) {
+            return res.status(400).json({ success: false, message: 'Le service sélectionné est introuvable.' });
         }
 
         const exist = await Fournisseur.findOne({ where: { userId } });
@@ -71,7 +89,9 @@ const createFournisseur = async (req, res) => {
             langues ? `Langues : ${langues}` : '',
             nif ? `NIF : ${nif}` : '',
             rccm ? `RCCM : ${rccm}` : '',
-            methodePaiement ? `Paiement : ${methodePaiement} ${numeroPaiement || ''} (${devisePaiement || 'FCFA'})` : ''
+            methodePaiement
+                ? `Paiement : ${methodePaiement} ${numeroPaiement || ''} (${devisePaiement || 'FCFA'})`
+                : ''
         ].filter(Boolean).join('\n');
 
         const cniRecto = req.files?.cniRecto?.[0]?.filename || null;
@@ -82,7 +102,7 @@ const createFournisseur = async (req, res) => {
 
         const fournisseur = await Fournisseur.create({
             userId,
-            serviceId: parseInt(serviceId),
+            serviceId: parsedServiceId,
             nomEntreprise,
             adresse,
             quartier,
@@ -110,7 +130,10 @@ const createFournisseur = async (req, res) => {
         });
     } catch (err) {
         console.error('❌ Erreur createFournisseur:', err.message);
-        return res.status(500).json({ success: false, message: 'Erreur serveur lors de la création du profil fournisseur.' });
+        return res.status(500).json({
+            success: false,
+            message: 'Erreur serveur lors de la création du profil fournisseur.'
+        });
     }
 };
 
@@ -123,9 +146,10 @@ const ajouterProduit = async (req, res) => {
             return res.status(404).json({ success: false, message: 'Fournisseur non trouvé.' });
         }
         const produit = await Produit.create({
-            nom, description,
+            nom,
+            description,
             prix: parseFloat(prix) || 0,
-            stock: parseInt(stock) || 0,
+            stock: parseInt(stock, 10) || 0,
             fournisseurId: fournisseur.id
         });
         return res.status(201).json({ success: true, data: produit });
@@ -140,9 +164,14 @@ const getAllFournisseurs = async (req, res) => {
     try {
         const fournisseurs = await Fournisseur.findAll({
             include: [
-                { model: User, as: 'userFournisseur', attributes: ['nom', 'prenom', 'email', 'telephone'] },
+                {
+                    model: User,
+                    as: 'userFournisseur',
+                    attributes: ['id', 'nom', 'prenom', 'email', 'telephone', 'ville', 'statut_compte']
+                },
                 { model: Service, as: 'serviceFournisseur' }
-            ]
+            ],
+            order: [['id', 'DESC']]
         });
         return res.status(200).json({ success: true, count: fournisseurs.length, data: fournisseurs });
     } catch (err) {
@@ -154,8 +183,8 @@ const getAllFournisseurs = async (req, res) => {
 // ── Récupérer fournisseurs par service ───────────────────
 const getFournisseursParService = async (req, res) => {
     try {
-        const serviceId = parseInt(req.params.id);
-        if (isNaN(serviceId)) {
+        const serviceId = parseInt(req.params.id, 10);
+        if (Number.isNaN(serviceId)) {
             return res.status(400).json({ success: false, message: 'ID de service invalide.' });
         }
         const fournisseurs = await Fournisseur.findAll({
@@ -169,8 +198,16 @@ const getFournisseursParService = async (req, res) => {
                 'statut', 'hasTransport', 'hasMateriel', 'latitude', 'longitude', 'selfie'
             ],
             include: [
-                { model: Produit, as: 'produitsFournisseur', attributes: ['id', 'nom', 'description', 'prix', 'image'] },
-                { model: User, as: 'userFournisseur', attributes: ['nom', 'telephone'] }
+                {
+                    model: Produit,
+                    as: 'produitsFournisseur',
+                    attributes: ['id', 'nom', 'description', 'prix', 'image']
+                },
+                {
+                    model: User,
+                    as: 'userFournisseur',
+                    attributes: ['id', 'nom', 'telephone', 'ville']
+                }
             ]
         });
         return res.status(200).json({ success: true, data: fournisseurs });
@@ -198,7 +235,11 @@ const getFournisseurById = async (req, res) => {
     try {
         const fournisseur = await Fournisseur.findByPk(req.params.id, {
             include: [
-                { model: User, as: 'userFournisseur', attributes: ['nom', 'prenom', 'email', 'telephone'] },
+                {
+                    model: User,
+                    as: 'userFournisseur',
+                    attributes: ['id', 'nom', 'prenom', 'email', 'telephone', 'ville', 'statut_compte']
+                },
                 { model: Service, as: 'serviceFournisseur' }
             ]
         });

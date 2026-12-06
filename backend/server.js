@@ -104,6 +104,14 @@ app.use('/api/settings', require('./routes/settings'));
 app.use('/api/abonnements', require('./routes/abonnements'));
 app.use('/api/branches', require('./routes/branches'));
 
+// Route dédiée Commandes & Vérification de Badges Kanari
+const badgeOrdersRoutePath = path.join(__dirname, 'routes', 'badgeOrders.js');
+if (fs.existsSync(badgeOrdersRoutePath)) {
+    app.use('/api/badge-orders', require('./routes/badgeOrders'));
+} else {
+    console.warn('⚠️ Route ./routes/badgeOrders.js non trouvée.');
+}
+
 // ==========================================
 // 5. GESTION DES ROUTES INEXISTANTES (404)
 // ==========================================
@@ -147,6 +155,25 @@ app.use((err, req, res, next) => {
 // ==========================================
 const repairDatabase = async () => {
     const queries = [
+        `CREATE TABLE IF NOT EXISTS badge_orders (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            kanariId VARCHAR(40) NOT NULL UNIQUE,
+            userId INT NULL,
+            fullName VARCHAR(120) NOT NULL,
+            badgeRole VARCHAR(80) NOT NULL DEFAULT 'Partenaire Certifié',
+            category VARCHAR(120) NOT NULL,
+            promoCode VARCHAR(40) NOT NULL,
+            supportType VARCHAR(100) NOT NULL DEFAULT 'Carte PVC Rigide (85,6 × 54 mm)',
+            amount INT NOT NULL DEFAULT 0,
+            badgePaid BOOLEAN NOT NULL DEFAULT false,
+            paidAt DATETIME NULL,
+            status ENUM('PENDING_PAYMENT', 'PAID_TO_PRINT', 'READY_FOR_PICKUP', 'DELIVERED') NOT NULL DEFAULT 'PENDING_PAYMENT',
+            createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_badge_orders_promo (promoCode),
+            INDEX idx_badge_orders_paid (badgePaid),
+            INDEX idx_badge_orders_status (status)
+        );`,
         "ALTER TABLE produits ADD COLUMN categorie VARCHAR(255);",
         "ALTER TABLE produits ADD COLUMN quantite INT DEFAULT 0;",
         "ALTER TABLE produits ADD COLUMN images TEXT NULL;",

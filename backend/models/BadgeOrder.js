@@ -80,7 +80,8 @@ module.exports = (sequelize) => {
     if (models.User) {
       BadgeOrder.belongsTo(models.User, {
         foreignKey: 'userId',
-        as: 'user',
+        as: 'userBadgeOrder',
+        constraints: false,
       });
     }
   };

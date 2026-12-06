@@ -2,7 +2,7 @@
 const router = express.Router();
 const multer = require('multer');
 const path = require('path');
-const { protect } = require('../middleware/auth');
+const { protect, adminOnly } = require('../middleware/auth');
 
 const {
     createFournisseur,
@@ -11,18 +11,29 @@ const {
     getProduitsByFournisseurId
 } = require('../controllers/fournisseurController');
 
+const { Fournisseur, Service, User } = require('../models');
+
 const storage = multer.diskStorage({
     destination: (req, file, cb) => cb(null, 'uploads/'),
     filename: (req, file, cb) => {
-        const ext = path.extname(file.originalname);
+        const ext = path.extname(file.originalname).toLowerCase();
         const base = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
         cb(null, `${Date.now()}-${base}${ext}`);
     }
 });
 
+const ALLOWED_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.pdf']);
+
 const upload = multer({
     storage,
-    limits: { fileSize: 10 * 1024 * 1024 }
+    limits: { fileSize: 10 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+        const ext = path.extname(file.originalname).toLowerCase();
+        if (!ALLOWED_EXTENSIONS.has(ext)) {
+            return cb(new Error('Format de fichier non autorisé (JPG, PNG, WEBP ou PDF uniquement).'));
+        }
+        return cb(null, true);
+    }
 });
 
 const normaliser = (req, res, next) => {
@@ -65,6 +76,38 @@ router.post(
     normaliser,
     createFournisseur
 );
+
+// Route dédiée à la vue dispatch / coordination (placée AVANT /:id)
+router.get('/dispatch', protect, adminOnly, async (req, res) => {
+    try {
+        const partners = await Fournisseur.findAll({
+            include: [
+                {
+                    model: Service,
+                    as: 'serviceFournisseur',
+                    attributes: ['id', 'nom', 'categorie']
+                },
+                {
+                    model: User,
+                    as: 'userFournisseur',
+                    attributes: ['id', 'nom', 'telephone', 'ville', 'statut_compte']
+                }
+            ],
+            order: [['id', 'DESC']]
+        });
+
+        return res.json({
+            success: true,
+            partners
+        });
+    } catch (error) {
+        console.error('Erreur GET /api/fournisseurs/dispatch :', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Erreur serveur lors du chargement des partenaires.'
+        });
+    }
+});
 
 router.get('/:id/produits', getProduitsByFournisseurId);
 router.get('/:id', getFournisseurById);
