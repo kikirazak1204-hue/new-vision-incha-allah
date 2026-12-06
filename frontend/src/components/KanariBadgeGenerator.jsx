@@ -23,18 +23,69 @@ function isAdminAccount(user) {
   );
 }
 
+function resolveDefaultBadgeRole(user) {
+  if (!user) return 'Membre Kanari';
+  if (user.badgeRole) return user.badgeRole;
+
+  if (isAdminAccount(user)) {
+    return 'Coordinateur Réseau';
+  }
+
+  const rawRole = String(user.role || user.type || '').toLowerCase();
+  if (rawRole === 'fournisseur' || rawRole === 'prestataire' || rawRole === 'partenaire') {
+    return 'Partenaire Certifié';
+  }
+
+  return 'Client Vérifié';
+}
+
+function resolveDefaultCategory(user) {
+  if (!user) return 'Espace Kanari';
+  if (user.category || user.serviceNom) {
+    return user.category || user.serviceNom;
+  }
+
+  const rawRole = String(user.role || user.type || '').toLowerCase();
+  if (isAdminAccount(user)) return 'Coordination & Supervision';
+  if (rawRole === 'fournisseur' || rawRole === 'prestataire' || rawRole === 'partenaire') {
+    return 'Prestataire / Partenaire Kanari';
+  }
+  return 'Client Kanari • Niamey';
+}
+
+function buildFallbackBadgeId(user) {
+  if (user?.kanariId) return String(user.kanariId);
+  const rawRole = String(user?.role || user?.type || 'CLI').toUpperCase();
+  const prefix = isAdminAccount(user)
+    ? 'ADM'
+    : rawRole.startsWith('FOUR') || rawRole.startsWith('PREST') || rawRole.startsWith('PART')
+    ? 'PRT'
+    : 'CLI';
+  const suffix = user?.id ? String(user.id) : 'MEMBRE';
+  return `KNR-${prefix}-${suffix}`;
+}
+
 export default function KanariBadgeGenerator({ user, token }) {
   const isAdmin = isAdminAccount(user);
+  const rawAccountRole = String(user?.role || user?.type || 'client').toLowerCase();
+  const isPartnerAccount =
+    rawAccountRole === 'fournisseur' ||
+    rawAccountRole === 'prestataire' ||
+    rawAccountRole === 'partenaire';
 
-  const [fullName, setFullName] = useState(user?.fullName || user?.nom || '');
-  const [role, setRole] = useState(user?.badgeRole || 'Partenaire Certifié');
-  const [category, setCategory] = useState(
-    user?.category || user?.serviceNom || 'Service Kanari'
+  const [fullName, setFullName] = useState(
+    user?.fullName ||
+      [user?.prenom, user?.nom].filter(Boolean).join(' ') ||
+      user?.nom ||
+      ''
   );
+  const [role, setRole] = useState(() => resolveDefaultBadgeRole(user));
+  const [category, setCategory] = useState(() => resolveDefaultCategory(user));
   const [promoCode, setPromoCode] = useState(
-    user?.promoCode || `KANARI-${user?.id || 'PRO'}`
+    user?.promoCode ||
+      `KANARI-${isPartnerAccount ? 'PRO' : 'CLI'}-${user?.id || '01'}`
   );
-  const [kanariId, setKanariId] = useState(user?.kanariId || '');
+  const [kanariId, setKanariId] = useState(() => buildFallbackBadgeId(user));
   const [supportType, setSupportType] = useState('Carte PVC Rigide (85,6 × 54 mm)');
   const [orderSent, setOrderSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -48,12 +99,12 @@ export default function KanariBadgeGenerator({ user, token }) {
       user.nom ||
       '';
     if (resolvedName) setFullName(resolvedName);
-    if (user.badgeRole) setRole(user.badgeRole);
-    if (user.category || user.serviceNom) {
-      setCategory(user.category || user.serviceNom);
+    setRole(resolveDefaultBadgeRole(user));
+    setCategory(resolveDefaultCategory(user));
+    if (user.promoCode) {
+      setPromoCode(user.promoCode);
     }
-    if (user.promoCode) setPromoCode(user.promoCode);
-    if (user.kanariId) setKanariId(user.kanariId);
+    setKanariId(buildFallbackBadgeId(user));
   }, [user]);
 
   const canPrintDirectly = isAdmin || user?.badgePaid === true;
@@ -64,14 +115,12 @@ export default function KanariBadgeGenerator({ user, token }) {
       ? window.location.origin
       : 'https://kanarie.vercel.app';
 
-  const qrTargetPath = kanariId
-    ? `/badge/${encodeURIComponent(kanariId)}`
-    : '/a-propos';
-  const verificationUrl = `${baseOrigin}${qrTargetPath}`;
+  const effectiveBadgeId = kanariId || buildFallbackBadgeId(user);
+  const verificationUrl = `${baseOrigin}/badge/${encodeURIComponent(effectiveBadgeId)}`;
   const selectedAmount = SUPPORT_PRICES[supportType] ?? 1500;
 
   const handleDirectPrint = () => {
-    if (!canPrintDirectly || !kanariId) return;
+    if (!canPrintDirectly || !effectiveBadgeId) return;
     window.print();
   };
 
@@ -93,8 +142,13 @@ export default function KanariBadgeGenerator({ user, token }) {
           ...(activeAuthToken ? { Authorization: `Bearer ${activeAuthToken}` } : {}),
         },
         body: JSON.stringify({
-          ...(kanariId ? { kanariId: kanariId.trim() } : {}),
+          kanariId: effectiveBadgeId.trim(),
           fullName: fullName.trim(),
+          accountType: isAdmin
+            ? 'admin'
+            : isPartnerAccount
+            ? 'partenaire'
+            : 'client',
           badgeRole: role,
           category: category.trim(),
           promoCode: promoCode.trim().toUpperCase(),
@@ -120,7 +174,7 @@ export default function KanariBadgeGenerator({ user, token }) {
   };
 
   const downloadBadgePNG = () => {
-    if (!canPrintDirectly || !kanariId) return;
+    if (!canPrintDirectly || !effectiveBadgeId) return;
 
     const canvas = document.createElement('canvas');
     const width = 650;
@@ -197,10 +251,16 @@ export default function KanariBadgeGenerator({ user, token }) {
 
       ctx.fillStyle = '#94a3b8';
       ctx.font = '18px Arial, sans-serif';
-      ctx.fillText(`ID OFFICIEL : ${kanariId}  •  kanarie.vercel.app`, width / 2, 925);
+      ctx.fillText(
+        `ID OFFICIEL : ${effectiveBadgeId}  •  kanarie.vercel.app`,
+        width / 2,
+        925
+      );
 
       const link = document.createElement('a');
-      link.download = `Badge-Kanari-${fullName.replace(/\s+/g, '_') || kanariId}.png`;
+      link.download = `Badge-Kanari-${
+        fullName.replace(/\s+/g, '_') || effectiveBadgeId
+      }.png`;
       link.href = canvas.toDataURL('image/png');
       link.click();
     };
@@ -253,7 +313,8 @@ export default function KanariBadgeGenerator({ user, token }) {
         >
           <h2 style={{ color: '#071936', margin: 0 }}>Badge Officiel Kanari</h2>
           <p style={{ margin: 0, fontSize: '13px', color: '#475569' }}>
-            Le QR code renvoie vers la fiche officielle vérifiée du membre/partenaire (consultation publique en lecture seule).
+            Le QR code renvoie vers la fiche officielle de vérification du badge (
+            <code>{verificationUrl}</code>).
           </p>
 
           <label>
@@ -289,17 +350,18 @@ export default function KanariBadgeGenerator({ user, token }) {
                 backgroundColor: isAdmin ? '#ffffff' : '#f1f5f9',
               }}
             >
+              <option value="Client Vérifié">Client Vérifié</option>
+              <option value="Membre VIP">Membre VIP</option>
+              <option value="Ambassadeur Kanari">Ambassadeur Kanari</option>
               <option value="Partenaire Certifié">Partenaire Certifié</option>
               <option value="Prestataire Vérifié">Prestataire Vérifié</option>
-              <option value="Ambassadeur Kanari">Ambassadeur Kanari</option>
-              <option value="Coordinateur Réseau">Coordinateur Réseau</option>
               <option value="Fournisseur Officiel">Fournisseur Officiel</option>
-              <option value="Membre VIP">Membre VIP</option>
+              <option value="Coordinateur Réseau">Coordinateur Réseau</option>
             </select>
           </label>
 
           <label>
-            <strong>Domaine / Spécialité officielle :</strong>
+            <strong>Domaine / Profil officiel :</strong>
             <input
               type="text"
               value={category}
@@ -385,16 +447,16 @@ export default function KanariBadgeGenerator({ user, token }) {
             >
               <button
                 type="button"
-                disabled={!kanariId}
+                disabled={!effectiveBadgeId}
                 onClick={handleDirectPrint}
                 style={{
                   padding: '14px',
-                  backgroundColor: kanariId ? '#d4af37' : '#cbd5e1',
+                  backgroundColor: effectiveBadgeId ? '#d4af37' : '#cbd5e1',
                   color: '#071936',
                   fontWeight: 'bold',
                   border: 'none',
                   borderRadius: '10px',
-                  cursor: kanariId ? 'pointer' : 'not-allowed',
+                  cursor: effectiveBadgeId ? 'pointer' : 'not-allowed',
                   fontSize: '16px',
                 }}
               >
@@ -403,7 +465,7 @@ export default function KanariBadgeGenerator({ user, token }) {
 
               <button
                 type="button"
-                disabled={!kanariId}
+                disabled={!effectiveBadgeId}
                 onClick={downloadBadgePNG}
                 style={{
                   padding: '12px',
@@ -412,7 +474,7 @@ export default function KanariBadgeGenerator({ user, token }) {
                   fontWeight: 'bold',
                   border: '2px solid #071936',
                   borderRadius: '10px',
-                  cursor: kanariId ? 'pointer' : 'not-allowed',
+                  cursor: effectiveBadgeId ? 'pointer' : 'not-allowed',
                   fontSize: '14px',
                 }}
               >
@@ -460,17 +522,17 @@ export default function KanariBadgeGenerator({ user, token }) {
                   }}
                 >
                   <strong>Demande enregistrée :</strong> Référence{' '}
-                  <code>{kanariId}</code> ({supportType} — {selectedAmount} FCFA).
-                  L&apos;impression officielle est effectuée après validation du
+                  <code>{effectiveBadgeId}</code> ({supportType} — {selectedAmount}{' '}
+                  FCFA). L&apos;impression officielle est effectuée après validation du
                   paiement par l&apos;administration Kanari.
                 </div>
               )}
             </div>
           )}
 
-          {kanariId && (
+          {effectiveBadgeId && (
             <Link
-              to={`/badge/${encodeURIComponent(kanariId)}`}
+              to={`/badge/${encodeURIComponent(effectiveBadgeId)}`}
               style={{
                 fontSize: '13px',
                 fontWeight: 'bold',
@@ -478,7 +540,7 @@ export default function KanariBadgeGenerator({ user, token }) {
                 textDecoration: 'underline',
               }}
             >
-              Voir la fiche publique du badge ({kanariId})
+              Voir la fiche publique du badge ({effectiveBadgeId})
             </Link>
           )}
         </div>
@@ -531,7 +593,7 @@ export default function KanariBadgeGenerator({ user, token }) {
               marginBottom: '12px',
             }}
           >
-            {(role || 'Partenaire Certifié').toUpperCase()}
+            {(role || 'Membre Kanari').toUpperCase()}
           </div>
 
           <h3
@@ -589,7 +651,7 @@ export default function KanariBadgeGenerator({ user, token }) {
           </div>
 
           <div style={{ fontSize: '11px', color: '#94a3b8' }}>
-            {kanariId ? `ID: ${kanariId}` : 'ID généré à la commande'} • kanarie.vercel.app
+            ID: {effectiveBadgeId} • kanarie.vercel.app
           </div>
         </div>
       </div>
