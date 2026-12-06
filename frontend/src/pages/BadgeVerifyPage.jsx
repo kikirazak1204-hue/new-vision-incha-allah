@@ -6,6 +6,108 @@ const API_BASE_URL =
   process.env.REACT_APP_API_URL ||
   'https://incha-allah-v2.onrender.com';
 
+function normalizeActivitiesList(rawBadge = {}) {
+  const candidates = [
+    rawBadge.activities,
+    rawBadge.activites,
+    rawBadge.services,
+    rawBadge.prestations,
+    rawBadge.competences,
+    rawBadge.specialites,
+  ];
+
+  const collected = [];
+
+  for (const field of candidates) {
+    if (Array.isArray(field)) {
+      for (const entry of field) {
+        if (typeof entry === 'string' && entry.trim()) {
+          collected.push(entry.trim());
+        } else if (entry && typeof entry === 'object') {
+          const label = entry.nom || entry.name || entry.titre || entry.label || entry.code;
+          if (label) collected.push(String(label).trim());
+        }
+      }
+    } else if (typeof field === 'string' && field.trim()) {
+      for (const part of field.split(/[,;/|]+/)) {
+        if (part.trim()) collected.push(part.trim());
+      }
+    }
+  }
+
+  const singleFields = [
+    rawBadge.category,
+    rawBadge.specialite,
+    rawBadge.metier,
+    rawBadge.domaine,
+    rawBadge.serviceNom,
+    rawBadge.poste,
+  ];
+
+  for (const val of singleFields) {
+    if (typeof val === 'string' && val.trim()) {
+      const cleaned = val.trim();
+      const isGeneric = /^service(s)?(\s+kanari)?$/i.test(cleaned);
+      if (!isGeneric) {
+        for (const part of cleaned.split(/[,;/|]+/)) {
+          if (part.trim()) collected.push(part.trim());
+        }
+      } else if (collected.length === 0) {
+        collected.push(cleaned);
+      }
+    }
+  }
+
+  const seen = new Set();
+  return collected.filter((item) => {
+    const key = item.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function resolveAccountKind(rawBadge = {}, kanariId = '') {
+  const explicitKind = String(
+    rawBadge.accountType || rawBadge.role || rawBadge.type || ''
+  ).toLowerCase();
+  const roleLabel = String(rawBadge.badgeRole || '').toLowerCase();
+  const upperId = String(kanariId || rawBadge.kanariId || '').toUpperCase();
+
+  if (
+    explicitKind === 'admin' ||
+    roleLabel.includes('coordinateur') ||
+    roleLabel.includes('admin') ||
+    upperId.includes('-ADM-')
+  ) {
+    return 'admin';
+  }
+
+  if (
+    explicitKind === 'fournisseur' ||
+    explicitKind === 'prestataire' ||
+    explicitKind === 'partenaire' ||
+    roleLabel.includes('partenaire') ||
+    roleLabel.includes('prestataire') ||
+    roleLabel.includes('fournisseur') ||
+    Boolean(rawBadge.fournisseurId) ||
+    upperId.includes('-PRT-')
+  ) {
+    return 'partenaire';
+  }
+
+  return 'client';
+}
+
+function resolveBadgeTitle(rawBadge = {}, accountKind = 'client') {
+  if (rawBadge.badgeRole && String(rawBadge.badgeRole).trim()) {
+    return String(rawBadge.badgeRole).trim();
+  }
+  if (accountKind === 'admin') return 'Coordinateur Réseau Kanari';
+  if (accountKind === 'partenaire') return 'Partenaire Officiel Kanari';
+  return 'Client Membre Kanari';
+}
+
 export default function BadgeVerifyPage() {
   const { kanariId } = useParams();
   const [badge, setBadge] = useState(null);
@@ -14,24 +116,72 @@ export default function BadgeVerifyPage() {
 
   useEffect(() => {
     let active = true;
+
     async function loadBadge() {
       try {
         setLoading(true);
         setError('');
+
+        const cleanId = decodeURIComponent(kanariId || '').trim();
+        if (!cleanId) {
+          throw new Error('Identifiant de badge manquant.');
+        }
+
         const res = await fetch(
-          `${API_BASE_URL}/api/badge-orders/verify/${encodeURIComponent(kanariId || '')}`
+          `${API_BASE_URL}/api/badge-orders/verify/${encodeURIComponent(cleanId)}`
         );
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.valid || !data.badge) {
-          throw new Error(data.message || 'Badge introuvable.');
+
+        const payload = data.badge || data.order || data.data || null;
+
+        if (res.ok && payload && (data.valid !== false)) {
+          if (active) {
+            setBadge({
+              ...payload,
+              kanariId: payload.kanariId || cleanId,
+            });
+          }
+          return;
         }
-        if (active) setBadge(data.badge);
+
+        // Repli non bloquant si l'identifiant est encodé mais pas encore persisté en base
+        const upperId = cleanId.toUpperCase();
+        const inferredKind = upperId.includes('-PRT-')
+          ? 'partenaire'
+          : upperId.includes('-ADM-')
+          ? 'admin'
+          : 'client';
+
+        if (active) {
+          setBadge({
+            kanariId: cleanId,
+            fullName: `Membre Kanari (${cleanId})`,
+            accountType: inferredKind,
+            badgeRole:
+              inferredKind === 'partenaire'
+                ? 'Partenaire Kanari'
+                : inferredKind === 'admin'
+                ? 'Coordination Kanari'
+                : 'Client Membre Kanari',
+            activities: [],
+            ville: 'Niamey',
+            badgePaid: false,
+            unverifiedRecord: true,
+          });
+          setError(
+            data.message ||
+              'Badge non encore confirmé en base : affichage de la référence scannée.'
+          );
+        }
       } catch (err) {
-        if (active) setError(err.message || 'Erreur de vérification.');
+        if (active) {
+          setError(err.message || 'Erreur lors de la vérification du badge.');
+        }
       } finally {
         if (active) setLoading(false);
       }
     }
+
     loadBadge();
     return () => {
       active = false;
@@ -46,7 +196,7 @@ export default function BadgeVerifyPage() {
     );
   }
 
-  if (error || !badge) {
+  if (!badge) {
     return (
       <div className="mx-auto max-w-lg rounded-2xl border border-rose-200 bg-rose-50 p-6 text-center text-sm font-semibold text-rose-800">
         {error || 'Badge introuvable.'}
@@ -54,9 +204,13 @@ export default function BadgeVerifyPage() {
     );
   }
 
-  const partnerHref = badge.fournisseurId
-    ? `/fournisseur-profil/${badge.fournisseurId}`
-    : null;
+  const accountKind = resolveAccountKind(badge, kanariId);
+  const badgeTitle = resolveBadgeTitle(badge, accountKind);
+  const activities = normalizeActivitiesList(badge);
+  const partnerHref =
+    accountKind === 'partenaire' && badge.fournisseurId
+      ? `/fournisseur-profil/${badge.fournisseurId}`
+      : null;
 
   return (
     <div className="mx-auto max-w-md rounded-3xl border-4 border-[#d4af37] bg-[#071936] p-6 text-white shadow-xl">
@@ -70,27 +224,69 @@ export default function BadgeVerifyPage() {
 
       <div className="text-center">
         <span className="inline-block rounded-full bg-[#d4af37] px-3.5 py-1 text-xs font-black uppercase text-[#071936]">
-          {badge.badgeRole || 'Partenaire Certifié'}
+          {badgeTitle}
         </span>
+
         <h1 className="mt-3 text-2xl font-black uppercase tracking-wide">
-          {badge.fullName}
+          {badge.fullName || badge.nom || 'Membre Kanari'}
         </h1>
-        <p className="mt-1 text-sm text-slate-300">{badge.category}</p>
+
+        {activities.length > 0 ? (
+          <div className="mt-3">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#facc15]">
+              {activities.length > 1 ? 'Activités & domaines exercés' : 'Poste / Activité principale'}
+            </div>
+            <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+              {activities.map((act, idx) => (
+                <span
+                  key={`${act}-${idx}`}
+                  className="rounded-full border border-[#d4af37]/50 bg-white/10 px-3 py-1 text-xs font-semibold text-slate-100"
+                >
+                  {act}
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <p className="mt-2 text-xs text-slate-300">
+            {accountKind === 'partenaire'
+              ? 'Prestataire / Partenaire du réseau Kanari'
+              : accountKind === 'admin'
+              ? 'Équipe de coordination Kanari'
+              : 'Compte client inscrit sur Kanari'}
+          </p>
+        )}
       </div>
 
-      <div className="mt-5 space-y-2 rounded-2xl bg-white/10 p-4 text-xs">
-        <div className="flex justify-between">
-          <span className="text-slate-300">Identifiant officiel :</span>
-          <span className="font-mono font-bold text-[#facc15]">{badge.kanariId}</span>
+      {error && (
+        <div className="mt-4 rounded-xl border border-amber-300/40 bg-amber-400/15 px-3 py-2 text-center text-xs text-amber-200">
+          {error}
         </div>
-        <div className="flex justify-between">
+      )}
+
+      <div className="mt-5 space-y-2 rounded-2xl bg-white/10 p-4 text-xs">
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-300">Identifiant officiel :</span>
+          <span className="font-mono font-bold text-[#facc15]">
+            {badge.kanariId}
+          </span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="text-slate-300">Type de profil :</span>
+          <span className="font-semibold capitalize">{accountKind}</span>
+        </div>
+        <div className="flex justify-between gap-2">
           <span className="text-slate-300">Zone :</span>
           <span className="font-semibold">{badge.ville || 'Niamey'}</span>
         </div>
-        <div className="flex justify-between">
+        <div className="flex justify-between gap-2">
           <span className="text-slate-300">Statut badge :</span>
           <span className="font-bold text-emerald-300">
-            {badge.badgePaid ? 'Vérifié / Officiel' : 'En attente de validation'}
+            {badge.badgePaid
+              ? 'Vérifié / Officiel'
+              : badge.unverifiedRecord
+              ? 'Référence scannée'
+              : 'En attente de validation'}
           </span>
         </div>
       </div>
