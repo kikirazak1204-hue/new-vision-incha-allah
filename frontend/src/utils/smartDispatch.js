@@ -1,3 +1,5 @@
+export const NIAMEY_CENTER = { lat: 13.5116, lng: 2.1254 };
+
 function normalizeText(value = '') {
   return String(value)
     .toLowerCase()
@@ -24,18 +26,63 @@ function haversineKm(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+export function resolveLocationContext(item = {}) {
+  const rawLat = Number(
+    item?.latitude ??
+      item?.lat ??
+      item?.coords?.lat ??
+      item?.location?.lat ??
+      NIAMEY_CENTER.lat
+  );
+  const rawLng = Number(
+    item?.longitude ??
+      item?.lng ??
+      item?.lon ??
+      item?.coords?.lng ??
+      item?.location?.lng ??
+      NIAMEY_CENTER.lng
+  );
+
+  const lat = Number.isFinite(rawLat) ? rawLat : NIAMEY_CENTER.lat;
+  const lng = Number.isFinite(rawLng) ? rawLng : NIAMEY_CENTER.lng;
+
+  const quartier =
+    item?.quartier ||
+    item?.secteur ||
+    item?.adresse ||
+    item?.zone ||
+    item?.ville ||
+    item?.userFournisseur?.ville ||
+    'Niamey';
+
+  const ville = item?.ville || item?.userFournisseur?.ville || 'Niamey';
+
+  return {
+    lat,
+    lng,
+    quartier,
+    ville,
+    label: quartier && quartier !== ville ? `${quartier}, ${ville}` : ville,
+  };
+}
+
 /**
  * Calcule la disponibilité réelle d'un partenaire à partir de son statut
  * et de ses missions/commandes actives.
  */
-export function computePartnerAvailability(partner, activeMissions = [], activeOrders = []) {
-  const partnerId = partner.id;
-  const linkedUserId = partner.userId;
+export function computePartnerAvailability(
+  partner,
+  activeMissions = [],
+  activeOrders = []
+) {
+  const partnerId = partner?.id;
+  const linkedUserId = partner?.userId;
 
   const busyMissions = activeMissions.filter((m) => {
     const sameProvider =
-      String(m.fournisseurId) === String(partnerId) ||
-      (linkedUserId && String(m.fournisseurPrevuId) === String(linkedUserId));
+      (partnerId != null && String(m.fournisseurId) === String(partnerId)) ||
+      (linkedUserId != null &&
+        String(m.fournisseurPrevuId) === String(linkedUserId));
     const status = normalizeText(m.statut || '');
     const isActiveStatus = [
       'en_cours',
@@ -53,17 +100,25 @@ export function computePartnerAvailability(partner, activeMissions = [], activeO
 
   const busyOrders = activeOrders.filter((o) => {
     const sameProvider =
-      String(o.fournisseurId) === String(partnerId) ||
-      (linkedUserId && String(o.fournisseurId) === String(linkedUserId));
+      (partnerId != null && String(o.fournisseurId) === String(partnerId)) ||
+      (linkedUserId != null && String(o.fournisseurId) === String(linkedUserId));
     const status = normalizeText(o.statut || o.statutLivraison || '');
-    const isDone = ['livre', 'livré', 'annule', 'annulé', 'termine', 'terminé'].some((s) =>
-      status.includes(s)
-    );
+    const isDone = [
+      'livre',
+      'livré',
+      'annule',
+      'annulé',
+      'termine',
+      'terminé',
+    ].some((s) => status.includes(s));
     return sameProvider && !isDone;
   });
 
   const rawAvail = normalizeText(
-    partner.disponibilite || partner.statutDisponibilite || partner.statut || ''
+    partner?.disponibilite ||
+      partner?.statutDisponibilite ||
+      partner?.statut ||
+      ''
   );
 
   const explicitlyOffline = [
@@ -86,7 +141,11 @@ export function computePartnerAvailability(partner, activeMissions = [], activeO
     };
   }
 
-  if (activeLoad > 0 || rawAvail.includes('occupe') || rawAvail.includes('occupé')) {
+  if (
+    activeLoad > 0 ||
+    rawAvail.includes('occupe') ||
+    rawAvail.includes('occupé')
+  ) {
     return {
       code: 'BUSY',
       label: 'En mission / Occupé',
@@ -118,13 +177,13 @@ export function smartSearchPartners({
   targetCoords = null, // { lat, lng }
   activeMissions = [],
   activeOrders = [],
-}) {
+} = {}) {
   const cleanQuery = normalizeText(query);
   const tokens = cleanQuery.split(/\s+/).filter(Boolean);
   const cleanService = normalizeText(serviceFilter);
   const cleanTargetZone = normalizeText(targetZone);
 
-  return partners
+  return (Array.isArray(partners) ? partners : [])
     .map((partner) => {
       const availability = computePartnerAvailability(
         partner,
@@ -154,7 +213,11 @@ export function smartSearchPartners({
       const lat = Number(partner.latitude ?? partner.lat);
       const lng = Number(partner.longitude ?? partner.lng);
       const distanceKm =
-        targetCoords && !Number.isNaN(lat) && !Number.isNaN(lng)
+        targetCoords &&
+        typeof targetCoords.lat === 'number' &&
+        typeof targetCoords.lng === 'number' &&
+        !Number.isNaN(lat) &&
+        !Number.isNaN(lng)
           ? haversineKm(targetCoords.lat, targetCoords.lng, lat, lng)
           : null;
 
@@ -167,8 +230,11 @@ export function smartSearchPartners({
 
       // 1. Filtre & score service
       const normServiceName = normalizeText(serviceName);
-      if (cleanService) {
-        if (normServiceName.includes(cleanService) || cleanService.includes(normServiceName)) {
+      if (cleanService && cleanService !== 'all') {
+        if (
+          normServiceName.includes(cleanService) ||
+          cleanService.includes(normServiceName)
+        ) {
           score += 45;
           reasons.push(`Service ${serviceName}`);
         } else {
@@ -236,7 +302,10 @@ export function smartSearchPartners({
       };
     })
     .filter((item) => {
-      if (availabilityFilter !== 'ALL' && item._meta.availability.code !== availabilityFilter) {
+      if (
+        availabilityFilter !== 'ALL' &&
+        item._meta.availability.code !== availabilityFilter
+      ) {
         return false;
       }
       if (cleanQuery && item._meta.score < -25) {
@@ -246,3 +315,10 @@ export function smartSearchPartners({
     })
     .sort((a, b) => b._meta.score - a._meta.score);
 }
+
+export default {
+  NIAMEY_CENTER,
+  resolveLocationContext,
+  computePartnerAvailability,
+  smartSearchPartners,
+};
