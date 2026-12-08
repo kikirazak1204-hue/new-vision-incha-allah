@@ -42,7 +42,7 @@ import OrderTracking from './components/OrderTracking';
 // Composants Badges & Pilotage Kanari
 import KanariBadgeGenerator from './components/KanariBadgeGenerator';
 import AdminBadgeOrders from './components/AdminBadgeOrders';
-import PartnerDispatchView from './components/PartnerDispatchView';
+import AdminLiveDispatch from './pages/AdminLiveDispatch';
 
 // Pages Publiques & Institutionnelles
 import Accueil from './pages/Accueil';
@@ -204,6 +204,10 @@ function BadgeGeneratorRoute() {
 function AdminBadgeOrdersRoute() {
   const { token } = useSessionState();
   return <AdminBadgeOrders token={token} />;
+}
+
+function AdminLiveDispatchRoute() {
+  return <AdminLiveDispatch />;
 }
 
 function PremiumNavbar() {
@@ -621,7 +625,7 @@ export default function App() {
                   path="/admin/partenaires"
                   element={
                     <AdminRouteGuard>
-                      <PartnerDispatchView />
+                      <AdminLiveDispatchRoute />
                     </AdminRouteGuard>
                   }
                 />

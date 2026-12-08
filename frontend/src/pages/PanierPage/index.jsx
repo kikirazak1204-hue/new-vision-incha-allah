@@ -1,3 +1,4 @@
+
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePanier } from '../../context/PanierContext';
@@ -6,256 +7,467 @@ import { creerCommande } from '../../util/paiementsApi';
 const API_URL = import.meta.env?.VITE_API_URL || 'http://localhost:5000';
 
 const getImageUrl = (imageSrc) => {
-    if (!imageSrc || typeof imageSrc !== 'string') return null;
-    if (imageSrc.startsWith('http://') || imageSrc.startsWith('https://') || imageSrc.startsWith('data:')) {
-        return imageSrc;
-    }
-    const cleanPath = imageSrc.replace(/^\/+/, '');
-    if (cleanPath.startsWith('uploads/')) {
-        return `${API_URL}/${cleanPath}`;
-    }
-    return `${API_URL}/uploads/${cleanPath}`;
+  if (!imageSrc || typeof imageSrc !== 'string') return null;
+
+  if (
+    imageSrc.startsWith('http://') ||
+    imageSrc.startsWith('https://') ||
+    imageSrc.startsWith('data:')
+  ) {
+    return imageSrc;
+  }
+
+  const cleanPath = imageSrc.replace(/^\/+/, '');
+
+  return cleanPath.startsWith('uploads/')
+    ? `${API_URL}/${cleanPath}`
+    : `${API_URL}/uploads/${cleanPath}`;
 };
 
+const getItemUnitPrice = (item) => {
+  const raw =
+    item?.prix ??
+    item?.prixUnitaire ??
+    item?.price ??
+    item?.montant ??
+    item?.tarif ??
+    0;
+
+  const num = Number(raw);
+  return Number.isFinite(num) && num >= 0 ? num : 0;
+};
+
+const getItemQty = (item) => {
+  const raw =
+    item?.quantite ??
+    item?.qte ??
+    item?.qty ??
+    item?.quantity ??
+    1;
+
+  const num = Number(raw);
+  return Number.isFinite(num) && num >= 1 ? Math.floor(num) : 1;
+};
+
+const getItemIdentifier = (item, idx = 0) =>
+  item?.cartKey ??
+  item?.id ??
+  item?._id ??
+  item?.produitId ??
+  item?.serviceId ??
+  item?.code ??
+  item?.nom ??
+  `item-${idx}`;
+
 export default function PanierPage() {
-    const navigate = useNavigate();
-    const {
-        panier = [],
-        totalPanier = 0,
-        modifierQuantite,
-        retirerDuPanier,
-        viderPanier
-    } = usePanier();
+  const navigate = useNavigate();
 
-    const [devise, setDevise] = useState('FCFA');
-    const [adresse, setAdresse] = useState('');
-    const [telephone, setTelephone] = useState('');
-    const [envoi, setEnvoi] = useState(false);
-    const [erreur, setErreur] = useState('');
+  const {
+    panier = [],
+    totalPanier = 0,
+    modifierQuantite,
+    retirerDuPanier,
+    viderPanier,
+  } = usePanier();
 
-    const tauxConversion = { FCFA: 1, EUR: 1 / 655.95, USD: 1 / 600 };
-    const symbolesDevise = { FCFA: 'FCFA', EUR: '€', USD: '$' };
+  const [devise, setDevise] = useState('FCFA');
+  const [adresse, setAdresse] = useState('');
+  const [telephone, setTelephone] = useState('');
+  const [envoi, setEnvoi] = useState(false);
+  const [erreur, setErreur] = useState('');
 
-    const formatPrix = (prixEnFCFA) => {
-        const montantConverti = (Number(prixEnFCFA) || 0) * tauxConversion[devise];
-        if (devise === 'FCFA') return `${Math.round(montantConverti).toLocaleString()} FCFA`;
-        return `${montantConverti.toFixed(2)} ${symbolesDevise[devise]}`;
-    };
+  const tauxConversion = {
+    FCFA: 1,
+    EUR: 1 / 655.95,
+    USD: 1 / 600,
+  };
 
-    // Crée la commande côté serveur (prix relus en base), puis ouvre l'unique page de paiement
-    const handleProcederPaiement = async () => {
-        if (!panier || panier.length === 0 || envoi) return;
-        if (!adresse.trim() || telephone.replace(/\D/g, '').length < 8) {
-            setErreur("Indiquez votre adresse de livraison et un numéro de téléphone valide.");
-            return;
-        }
-        setEnvoi(true); setErreur('');
-        try {
-            const r = await creerCommande({
-                produits: panier.map((i) => ({ produitId: i.id || i._id, quantite: i.quantite })),
-                fraisLivraison: 0,
-                adresseLivraison: adresse.trim(),
-                telephoneLivraison: telephone.trim()
-            });
-            viderPanier();
-            navigate('/paiement', { state: { commandeId: r.commandeId } });
-        } catch (e) {
-            setErreur(e.message || 'Impossible de créer la commande.');
-        } finally {
-            setEnvoi(false);
-        }
-    };
+  const symbolesDevise = {
+    FCFA: 'FCFA',
+    EUR: '€',
+    USD: '$',
+  };
 
-    return (
-        <div className="min-h-screen bg-[#0f1111] text-slate-100 font-sans selection:bg-purple-500/30 pb-20">
-            <header className="bg-[#131921] border-b border-slate-800 px-6 py-5 sticky top-0 z-40 shadow-lg">
-                <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-                    <button
-                        onClick={() => navigate(-1)}
-                        className="flex items-center gap-2 text-sm font-medium text-slate-400 hover:text-purple-400 transition group self-start sm:self-center"
-                    >
-                        <svg className="w-5 h-5 transform group-hover:-translate-x-1 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-                        </svg>
-                        Retour
-                    </button>
+  const formatPrix = (prixEnFCFA) => {
+    const montant =
+      (Number(prixEnFCFA) || 0) * tauxConversion[devise];
 
-                    <h1 className="text-xl sm:text-2xl font-black tracking-tight text-center sm:text-left">
-                        MON <span className="text-purple-500">PANIER</span>
-                        {panier.length > 0 && (
-                            <span className="ml-3 text-xs bg-purple-500/20 text-purple-400 font-semibold px-3 py-1 rounded-full border border-purple-500/30">
-                                {panier.length} article{panier.length > 1 ? 's' : ''}
-                            </span>
-                        )}
-                    </h1>
+    return devise === 'FCFA'
+      ? `${Math.round(montant).toLocaleString('fr-FR')} FCFA`
+      : `${montant.toFixed(2)} ${symbolesDevise[devise]}`;
+  };
 
-                    <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 p-1 rounded-xl">
-                        {['FCFA', 'EUR', 'USD'].map((m) => (
-                            <button
-                                key={m}
-                                onClick={() => setDevise(m)}
-                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${devise === m
-                                        ? 'bg-purple-600 text-white shadow-md'
-                                        : 'text-slate-400 hover:text-slate-200'
-                                    }`}
-                            >
-                                {m === 'EUR' ? 'EUR (€)' : m === 'USD' ? 'USD ($)' : 'FCFA'}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-            </header>
+  const totalUnites = panier.reduce(
+    (acc, item) => acc + getItemQty(item),
+    0
+  );
 
-            <main className="max-w-7xl mx-auto px-4 sm:px-6 mt-8">
-                {panier.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center text-center py-20 bg-[#131921] rounded-3xl border border-slate-800 p-8 max-w-xl mx-auto shadow-xl">
-                        <div className="w-20 h-20 bg-slate-900 border border-slate-800 flex items-center justify-center rounded-2xl mb-6">
-                            <svg className="w-10 h-10 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z" />
-                            </svg>
-                        </div>
-                        <h2 className="text-xl font-bold mb-2">Votre panier est vide</h2>
-                        <p className="text-slate-400 text-sm mb-6">Vous n'avez sélectionné aucun produit pour le moment.</p>
-                        <button
-                            onClick={() => navigate('/')}
-                            className="bg-purple-600 hover:bg-purple-700 text-white px-6 py-3 rounded-xl font-bold text-sm transition shadow-lg shadow-purple-900/30 active:scale-95"
-                        >
-                            Découvrir nos services
-                        </button>
-                    </div>
-                ) : (
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
-                        <div className="lg:col-span-2 space-y-4">
-                            {panier.map((item) => {
-                                // 🔒 Sécurité ID ajoutée ici
-                                const itemId = item.id || item._id; 
-                                const rawImage = item.image || item.photo || item.imageUrl || item.image_url;
-                                const fullImageUrl = getImageUrl(rawImage);
+  const handleProcederPaiement = async () => {
+    if (!panier.length || envoi) return;
 
-                                return (
-                                    <div
-                                        key={itemId}
-                                        className="bg-[#131921] border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all hover:border-slate-700 shadow-md"
-                                    >
-                                        <div className="flex items-center gap-4">
-                                            <div className="w-20 h-20 bg-slate-900 border border-slate-800 rounded-xl flex items-center justify-center overflow-hidden flex-shrink-0 relative">
-                                                {fullImageUrl ? (
-                                                    <img
-                                                        src={fullImageUrl}
-                                                        alt={item.nom || 'Produit'}
-                                                        className="w-full h-full object-cover"
-                                                        onError={(e) => {
-                                                            e.currentTarget.style.display = 'none';
-                                                            if (e.currentTarget.nextElementSibling) {
-                                                                e.currentTarget.nextElementSibling.style.display = 'flex';
-                                                            }
-                                                        }}
-                                                    />
-                                                ) : null}
-                                                <div
-                                                    className="w-full h-full flex items-center justify-center text-2xl select-none"
-                                                    style={{ display: fullImageUrl ? 'none' : 'flex' }}
-                                                >
-                                                    📦
-                                                </div>
-                                            </div>
+    if (!adresse.trim() || telephone.replace(/\D/g, '').length < 8) {
+      setErreur(
+        'Veuillez renseigner votre adresse et un numéro de téléphone valide.'
+      );
+      return;
+    }
 
-                                            <div>
-                                                <h3 className="font-bold text-slate-200 text-base">
-                                                    {item.nom || 'Produit sans nom'}
-                                                </h3>
-                                                <p className="text-xs text-slate-500 mt-0.5">
-                                                    Prix unitaire : <span className="text-slate-300 font-medium">{formatPrix(item.prix)}</span>
-                                                </p>
-                                            </div>
-                                        </div>
+    setEnvoi(true);
+    setErreur('');
 
-                                        <div className="flex items-center justify-between sm:justify-end gap-6 border-t border-slate-800/60 sm:border-0 pt-3 sm:pt-0">
-                                            <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-1">
-                                                <button
-                                                    // 🔒 Sécurité quantité (ne descend pas sous 1)
-                                                    onClick={() => modifierQuantite(itemId, Math.max(1, item.quantite - 1))} 
-                                                    className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-white font-bold transition rounded-lg hover:bg-slate-800"
-                                                >
-                                                    -
-                                                </button>
-                                                <span className="w-10 text-center font-bold text-sm text-purple-400">
-                                                    {item.quantite}
-                                                </span>
-                                                <button
-                                                    onClick={() => modifierQuantite(itemId, item.quantite + 1)}
-                                                    className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-white font-bold transition rounded-lg hover:bg-slate-800"
-                                                >
-                                                    +
-                                                </button>
-                                            </div>
+    try {
+      const r = await creerCommande({
+        produits: panier.map((item, idx) => ({
+          produitId:
+            item.id ||
+            item._id ||
+            item.produitId ||
+            getItemIdentifier(item, idx),
+          quantite: getItemQty(item),
+        })),
+        fraisLivraison: 0,
+        adresseLivraison: adresse.trim(),
+        telephoneLivraison: telephone.trim(),
+      });
 
-                                            <div className="text-right min-w-[100px]">
-                                                <p className="font-extrabold text-sm text-white">
-                                                    {formatPrix(item.prix * item.quantite)}
-                                                </p>
-                                                <button
-                                                    onClick={() => retirerDuPanier(itemId)}
-                                                    className="text-[11px] font-medium text-slate-500 hover:text-rose-400 mt-0.5 transition"
-                                                >
-                                                    Supprimer
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                );
-                            })}
+      viderPanier();
+      navigate('/paiement', {
+        state: { commandeId: r.commandeId },
+      });
+    } catch (e) {
+      setErreur(e.message || 'Impossible de créer la commande.');
+    } finally {
+      setEnvoi(false);
+    }
+  };
 
-                            <div className="flex justify-end pt-2">
-                                <button
-                                    onClick={viderPanier}
-                                    className="text-xs text-slate-500 hover:text-rose-400 transition"
-                                >
-                                    Vider le panier
-                                </button>
-                            </div>
-                        </div>
+  return (
+    <div className="min-h-screen bg-[#f5f7fa] pb-16 font-sans text-[#10233f]">
+      {/* EN-TÊTE */}
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#071a33] text-white shadow-lg">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="flex items-center gap-2 text-sm font-semibold text-slate-300 transition hover:text-[#d8b86a]"
+          >
+            <span className="text-xl">←</span>
+            Retour
+          </button>
 
-                        <div className="bg-[#131921] border border-slate-800 rounded-3xl p-6 shadow-xl space-y-6 lg:sticky lg:top-28">
-                            <h2 className="text-lg font-black tracking-tight border-b border-slate-800 pb-4">
-                                RÉCAPITULATIF
-                            </h2>
+          <div className="text-center">
+            <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[#d8b86a]">
+              Kanari Service
+            </p>
+            <h1 className="text-lg font-black tracking-wide sm:text-xl">
+              MON PANIER
+            </h1>
+          </div>
 
-                            <div className="space-y-3 text-sm">
-                                <div className="flex justify-between text-slate-400">
-                                    <span>Sous-total</span>
-                                    <span className="font-semibold text-slate-200">{formatPrix(totalPanier)}</span>
-                                </div>
-                            </div>
-
-                            <div className="space-y-3">
-                                <input
-                                    value={adresse} onChange={(e) => setAdresse(e.target.value)} placeholder="Adresse de livraison"
-                                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-purple-500"
-                                />
-                                <input
-                                    value={telephone} onChange={(e) => setTelephone(e.target.value)} placeholder="Téléphone" inputMode="tel"
-                                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-purple-500"
-                                />
-                                {erreur && <p className="text-xs font-semibold text-rose-400">{erreur}</p>}
-                            </div>
-
-                            <div className="border-t border-slate-800 pt-4 flex items-baseline justify-between">
-                                <span className="font-bold text-base">Total</span>
-                                <p className="text-2xl font-black text-purple-400">{formatPrix(totalPanier)}</p>
-                            </div>
-
-                            <button
-                                onClick={handleProcederPaiement}
-                                disabled={envoi}
-                                className="disabled:opacity-60 w-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:opacity-95 text-white font-black text-sm py-4 rounded-xl transition shadow-lg shadow-purple-900/30 active:scale-[0.98]"
-                            >
-                                {envoi ? 'Création de la commande…' : 'Procéder au paiement 💳'}
-                            </button>
-                        </div>
-                    </div>
-                )}
-            </main>
+          <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-1">
+            {['FCFA', 'EUR', 'USD'].map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setDevise(m)}
+                className={`rounded-lg px-3 py-2 text-xs font-bold transition ${
+                  devise === m
+                    ? 'bg-[#d8b86a] text-[#071a33]'
+                    : 'text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
         </div>
-    );
+      </header>
+
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
+        {/* TITRE */}
+        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div>
+            <p className="mb-2 text-xs font-bold uppercase tracking-[0.2em] text-[#a4853e]">
+              Votre sélection
+            </p>
+            <h2 className="text-2xl font-black text-[#10233f] sm:text-3xl">
+              Votre panier Kanari
+            </h2>
+            <p className="mt-2 text-sm text-slate-500">
+              Vérifiez vos articles avant de poursuivre votre commande.
+            </p>
+          </div>
+
+          {panier.length > 0 && (
+            <div className="inline-flex w-fit items-center gap-2 rounded-full border border-[#d8b86a]/40 bg-[#fffaf0] px-4 py-2 text-xs font-bold text-[#8a6c2c]">
+              {panier.length} ligne{panier.length > 1 ? 's' : ''}
+              <span className="text-slate-300">|</span>
+              {totalUnites} article{totalUnites > 1 ? 's' : ''}
+            </div>
+          )}
+        </div>
+
+        {panier.length === 0 ? (
+          <div className="mx-auto max-w-xl rounded-[2rem] border border-slate-200 bg-white px-6 py-16 text-center shadow-sm">
+            <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-3xl bg-[#edf2f8] text-4xl">
+              🛍️
+            </div>
+
+            <h3 className="text-xl font-black text-[#10233f]">
+              Votre panier est vide
+            </h3>
+
+            <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-slate-500">
+              Vous n'avez pas encore sélectionné de produit. Découvrez les
+              articles et services disponibles sur Kanari.
+            </p>
+
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="mt-7 rounded-xl bg-[#102b4d] px-7 py-3.5 text-sm font-bold text-white shadow-lg transition hover:bg-[#173b64]"
+            >
+              Découvrir Kanari
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 items-start gap-7 lg:grid-cols-3">
+            {/* ARTICLES */}
+            <section className="space-y-4 lg:col-span-2">
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+                <h3 className="font-extrabold text-[#10233f]">
+                  Articles sélectionnés
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Modifiez les quantités ou retirez un article de votre panier.
+                </p>
+              </div>
+
+              {panier.map((item, idx) => {
+                const itemId = getItemIdentifier(item, idx);
+                const unitPrice = getItemUnitPrice(item);
+                const qty = getItemQty(item);
+                const lineTotal = unitPrice * qty;
+
+                const rawImage =
+                  item.image ||
+                  item.photo ||
+                  item.imageUrl ||
+                  item.image_url;
+
+                const fullImageUrl = getImageUrl(rawImage);
+
+                return (
+                  <article
+                    key={`${String(itemId)}-${idx}`}
+                    className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-[#d8b86a]/70 sm:p-5"
+                  >
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex min-w-0 items-center gap-4">
+                        <div className="relative flex h-24 w-24 flex-shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-slate-100 bg-[#f5f7fa]">
+                          {fullImageUrl && (
+                            <img
+                              src={fullImageUrl}
+                              alt={item.nom || 'Produit'}
+                              className="h-full w-full object-cover"
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                              }}
+                            />
+                          )}
+                          {!fullImageUrl && (
+                            <span className="text-3xl">📦</span>
+                          )}
+                        </div>
+
+                        <div className="min-w-0">
+                          <h3 className="break-words font-extrabold text-[#10233f]">
+                            {item.nom || item.name || 'Produit sans nom'}
+                          </h3>
+                          <p className="mt-2 text-xs text-slate-500">
+                            Prix unitaire
+                          </p>
+                          <p className="mt-0.5 text-sm font-bold text-[#a4853e]">
+                            {formatPrix(unitPrice)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-4 border-t border-slate-100 pt-4 sm:border-0 sm:pt-0">
+                        <div className="flex items-center rounded-xl border border-slate-200 bg-[#f8fafc] p-1">
+                          <button
+                            type="button"
+                            aria-label="Diminuer la quantité"
+                            onClick={() =>
+                              modifierQuantite(itemId, Math.max(1, qty - 1))
+                            }
+                            className="flex h-9 w-9 items-center justify-center rounded-lg font-bold text-[#10233f] transition hover:bg-[#e8edf4]"
+                          >
+                            −
+                          </button>
+
+                          <span className="w-10 text-center text-sm font-black">
+                            {qty}
+                          </span>
+
+                          <button
+                            type="button"
+                            aria-label="Augmenter la quantité"
+                            onClick={() =>
+                              modifierQuantite(itemId, qty + 1)
+                            }
+                            className="flex h-9 w-9 items-center justify-center rounded-lg font-bold text-[#10233f] transition hover:bg-[#e8edf4]"
+                          >
+                            +
+                          </button>
+                        </div>
+
+                        <div className="min-w-[110px] text-right">
+                          <p className="text-sm font-black text-[#10233f]">
+                            {formatPrix(lineTotal)}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => retirerDuPanier(itemId)}
+                            className="mt-2 text-xs font-semibold text-red-500 transition hover:text-red-700"
+                          >
+                            Retirer
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={viderPanier}
+                  className="rounded-lg px-3 py-2 text-xs font-semibold text-slate-500 transition hover:bg-red-50 hover:text-red-600"
+                >
+                  Vider le panier
+                </button>
+              </div>
+            </section>
+
+            {/* RÉCAPITULATIF */}
+            <aside className="space-y-5 lg:sticky lg:top-28">
+              <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+                <div className="bg-[#102b4d] px-6 py-5 text-white">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-[#d8b86a]">
+                    Commande
+                  </p>
+                  <h3 className="mt-1 text-lg font-black">
+                    Récapitulatif
+                  </h3>
+                </div>
+
+                <div className="space-y-5 p-6">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-slate-500">
+                      Sous-total ({totalUnites} article{totalUnites > 1 ? 's' : ''})
+                    </span>
+                    <span className="font-bold text-[#10233f]">
+                      {formatPrix(totalPanier)}
+                    </span>
+                  </div>
+
+                  <div className="border-t border-dashed border-slate-200 pt-5">
+                    <h4 className="mb-3 text-sm font-extrabold text-[#10233f]">
+                      Informations de livraison
+                    </h4>
+
+                    <div className="space-y-3">
+                      <label className="block">
+                        <span className="mb-1.5 block text-xs font-semibold text-slate-600">
+                          Adresse de livraison
+                        </span>
+                        <input
+                          value={adresse}
+                          onChange={(e) => setAdresse(e.target.value)}
+                          placeholder="Quartier, rue, repère..."
+                          className="w-full rounded-xl border border-slate-200 bg-[#f8fafc] px-4 py-3 text-sm text-[#10233f] outline-none transition placeholder:text-slate-400 focus:border-[#c5a45b] focus:ring-2 focus:ring-[#d8b86a]/20"
+                        />
+                      </label>
+
+                      <label className="block">
+                        <span className="mb-1.5 block text-xs font-semibold text-slate-600">
+                          Numéro de téléphone
+                        </span>
+                        <input
+                          value={telephone}
+                          onChange={(e) => setTelephone(e.target.value)}
+                          placeholder="Votre numéro de téléphone"
+                          inputMode="tel"
+                          className="w-full rounded-xl border border-slate-200 bg-[#f8fafc] px-4 py-3 text-sm text-[#10233f] outline-none transition placeholder:text-slate-400 focus:border-[#c5a45b] focus:ring-2 focus:ring-[#d8b86a]/20"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {erreur && (
+                    <p className="rounded-xl border border-red-100 bg-red-50 p-3 text-xs font-semibold leading-5 text-red-600">
+                      {erreur}
+                    </p>
+                  )}
+
+                  <div className="border-t border-slate-200 pt-5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[#10233f]">
+                        Total
+                      </span>
+                      <span className="text-xl font-black text-[#a4853e]">
+                        {formatPrix(totalPanier)}
+                      </span>
+                    </div>
+
+                    <p className="mt-2 text-[11px] leading-5 text-slate-400">
+                      Les éventuels frais supplémentaires seront confirmés
+                      selon les modalités de votre commande.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleProcederPaiement}
+                    disabled={envoi}
+                    className="w-full rounded-xl bg-gradient-to-r from-[#102b4d] to-[#173d66] px-5 py-4 text-sm font-black text-white shadow-lg shadow-[#102b4d]/20 transition hover:brightness-110 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {envoi
+                      ? 'Création de la commande...'
+                      : 'Continuer vers le paiement →'}
+                  </button>
+
+                  <div className="flex items-center justify-center gap-2 text-center text-[11px] text-slate-400">
+                    <span className="text-[#a4853e]">◆</span>
+                    Votre commande est prise en charge par Kanari Service.
+                  </div>
+                </div>
+              </section>
+
+              <div className="rounded-2xl border border-[#d8b86a]/30 bg-[#fffaf0] p-4">
+                <p className="text-xs font-bold text-[#8a6c2c]">
+                  Besoin d'assistance ?
+                </p>
+                <p className="mt-1 text-xs leading-5 text-slate-600">
+                  L'équipe Kanari vous accompagne dans le suivi de votre
+                  commande.
+                </p>
+              </div>
+            </aside>
+          </div>
+        )}
+      </main>
+
+      <footer className="mt-12 border-t border-slate-200 bg-white px-4 py-6 text-center">
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#a4853e]">
+          KANARI SERVICE
+        </p>
+        <p className="mt-1 text-[11px] text-slate-400">
+          Des solutions rapides, fiables et professionnelles.
+        </p>
+      </footer>
+    </div>
+  );
 }

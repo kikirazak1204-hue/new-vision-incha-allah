@@ -1,88 +1,186 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 
-// 1. Création du contexte
-const PanierContext = createContext();
+const PanierContext = createContext(null);
 
-// 2. Hook personnalisé pour utiliser le contexte facilement
-export const usePanier = () => useContext(PanierContext);
+export const usePanier = () => {
+  const ctx = useContext(PanierContext);
+  if (!ctx) {
+    throw new Error('usePanier doit être utilisé à l’intérieur de PanierProvider');
+  }
+  return ctx;
+};
 
-// 3. Provider du contexte
+function getItemKey(item) {
+  if (!item) return '';
+  const raw =
+    item.cartKey ??
+    item.id ??
+    item._id ??
+    item.produitId ??
+    item.serviceId ??
+    item.code ??
+    item.sku ??
+    item.nom ??
+    item.name ??
+    '';
+  return String(raw).trim().toLowerCase();
+}
+
+function normalizePrice(item) {
+  const raw =
+    item?.prix ??
+    item?.prixUnitaire ??
+    item?.price ??
+    item?.montant ??
+    item?.tarif ??
+    0;
+  const num = Number(raw);
+  return Number.isFinite(num) && num >= 0 ? num : 0;
+}
+
+function normalizeQuantity(item) {
+  const raw = item?.quantite ?? item?.qte ?? item?.qty ?? item?.quantity ?? 1;
+  const num = Number(raw);
+  return Number.isFinite(num) && num >= 1 ? Math.floor(num) : 1;
+}
+
+function normalizeCartItem(item) {
+  const key = getItemKey(item);
+  const prix = normalizePrice(item);
+  const quantite = normalizeQuantity(item);
+  const nom = item?.nom || item?.name || item?.titre || item?.title || item?.code || 'Article Kanari';
+
+  return {
+    ...item,
+    cartKey: key,
+    id: item?.id ?? item?._id ?? key,
+    nom,
+    prix,
+    quantite,
+  };
+}
+
 export const PanierProvider = ({ children }) => {
-    // Initialisation du panier depuis le localStorage (anti-perte de données au rechargement F5)
-    const [panier, setPanier] = useState(() => {
-        try {
-            const savedPanier = localStorage.getItem('monPanier');
-            return savedPanier ? JSON.parse(savedPanier) : [];
-        } catch (error) {
-            console.error("Erreur lors de la lecture du panier:", error);
-            return [];
-        }
-    });
+  const [panier, setPanier] = useState(() => {
+    try {
+      const savedPanier =
+        localStorage.getItem('monPanier') ?? localStorage.getItem('panier');
+      if (!savedPanier) return [];
+      const parsed = JSON.parse(savedPanier);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.map(normalizeCartItem).filter((it) => Boolean(it.cartKey));
+    } catch (error) {
+      console.error('Erreur lors de la lecture du panier:', error);
+      return [];
+    }
+  });
 
-    // Sauvegarde automatique dans le localStorage à chaque fois que le panier change
-    useEffect(() => {
-        localStorage.setItem('monPanier', JSON.stringify(panier));
-    }, [panier]);
+  useEffect(() => {
+    try {
+      const serialized = JSON.stringify(panier);
+      localStorage.setItem('monPanier', serialized);
+      localStorage.setItem('panier', serialized);
+    } catch (error) {
+      console.error('Erreur lors de la sauvegarde du panier:', error);
+    }
+  }, [panier]);
 
-    // Calcul automatique du total du panier
-    const totalPanier = panier.reduce((total, item) => {
-        return total + (Number(item.prix) * Number(item.quantite));
+  const totalPanier = useMemo(() => {
+    return panier.reduce((total, item) => {
+      return total + normalizePrice(item) * normalizeQuantity(item);
     }, 0);
+  }, [panier]);
 
-    // Fonction pour ajouter un article (utile pour tes pages produits)
-    const ajouterAuPanier = (produit) => {
-        setPanier((prevPanier) => {
-            const idProduit = produit.id || produit._id;
-            const index = prevPanier.findIndex(item => (item.id || item._id) === idProduit);
+  const nombreArticles = useMemo(() => {
+    return panier.reduce((count, item) => count + normalizeQuantity(item), 0);
+  }, [panier]);
 
-            if (index !== -1) {
-                // Le produit existe déjà, on augmente juste sa quantité
-                const nouveauPanier = [...prevPanier];
-                nouveauPanier[index].quantite += (produit.quantite || 1);
-                return nouveauPanier;
-            }
-            // C'est un nouveau produit, on l'ajoute avec une quantité de 1 (ou celle fournie)
-            return [...prevPanier, { ...produit, quantite: produit.quantite || 1 }];
+  const ajouterAuPanier = useCallback((produit) => {
+    if (!produit) return;
+    const normalizedIncoming = normalizeCartItem(produit);
+    if (!normalizedIncoming.cartKey) return;
+
+    setPanier((prevPanier) => {
+      const index = prevPanier.findIndex(
+        (item) => getItemKey(item) === normalizedIncoming.cartKey
+      );
+
+      if (index !== -1) {
+        return prevPanier.map((item, idx) => {
+          if (idx !== index) return item;
+          const currentQty = normalizeQuantity(item);
+          const addedQty = normalizeQuantity(normalizedIncoming);
+          return {
+            ...item,
+            ...normalizedIncoming,
+            quantite: currentQty + addedQty,
+          };
         });
-    };
+      }
 
-    // Fonction pour modifier la quantité (+ ou - dans la page Panier)
-    const modifierQuantite = (id, nouvelleQuantite) => {
-        if (nouvelleQuantite < 1) return; // Sécurité pour empêcher une quantité à 0 ou négative
-        
-        setPanier((prevPanier) =>
-            prevPanier.map((item) =>
-                (item.id === id || item._id === id) 
-                    ? { ...item, quantite: nouvelleQuantite } 
-                    : item
-            )
-        );
-    };
+      return [...prevPanier, normalizedIncoming];
+    });
+  }, []);
 
-    // Fonction pour supprimer un article
-    const retirerDuPanier = (id) => {
-        setPanier((prevPanier) => 
-            prevPanier.filter((item) => item.id !== id && item._id !== id)
-        );
-    };
+  const modifierQuantite = useCallback((id, nouvelleQuantite) => {
+    const qty = Number(nouvelleQuantite);
+    if (!Number.isFinite(qty) || qty < 1) return;
+    const targetKey = String(id ?? '').trim().toLowerCase();
 
-    // Fonction pour vider entièrement le panier
-    const viderPanier = () => {
-        setPanier([]);
-    };
-
-    return (
-        <PanierContext.Provider
-            value={{
-                panier,
-                totalPanier,
-                ajouterAuPanier,
-                modifierQuantite,
-                retirerDuPanier,
-                viderPanier
-            }}
-        >
-            {children}
-        </PanierContext.Provider>
+    setPanier((prevPanier) =>
+      prevPanier.map((item) => {
+        const itemKey = getItemKey(item);
+        const matches =
+          itemKey === targetKey ||
+          String(item.id) === String(id) ||
+          String(item._id) === String(id);
+        return matches ? { ...item, quantite: Math.floor(qty) } : item;
+      })
     );
+  }, []);
+
+  const retirerDuPanier = useCallback((id) => {
+    const targetKey = String(id ?? '').trim().toLowerCase();
+    setPanier((prevPanier) =>
+      prevPanier.filter((item) => {
+        const itemKey = getItemKey(item);
+        return (
+          itemKey !== targetKey &&
+          String(item.id) !== String(id) &&
+          String(item._id) !== String(id)
+        );
+      })
+    );
+  }, []);
+
+  const viderPanier = useCallback(() => {
+    setPanier([]);
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      panier,
+      totalPanier,
+      nombreArticles,
+      ajouterAuPanier,
+      modifierQuantite,
+      retirerDuPanier,
+      viderPanier,
+    }),
+    [
+      panier,
+      totalPanier,
+      nombreArticles,
+      ajouterAuPanier,
+      modifierQuantite,
+      retirerDuPanier,
+      viderPanier,
+    ]
+  );
+
+  return (
+    <PanierContext.Provider value={value}>
+      {children}
+    </PanierContext.Provider>
+  );
 };

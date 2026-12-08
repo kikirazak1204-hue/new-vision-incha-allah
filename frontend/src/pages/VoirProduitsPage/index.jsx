@@ -11,6 +11,18 @@ const API_BASE = (
   import.meta.env.VITE_API_URL || 'https://newvision-backend.onrender.com'
 ).replace(/\/api\/?$/i, '').replace(/\/+$/, '');
 
+function getProductKey(product, fallbackIndex = 0) {
+  const raw =
+    product?.id ??
+    product?._id ??
+    product?.produitId ??
+    product?.code ??
+    product?.sku ??
+    product?.nom ??
+    `prod-${fallbackIndex}`;
+  return String(raw).trim();
+}
+
 function getImageUrl(image) {
   if (!image) return '';
   const raw = String(image).trim();
@@ -23,8 +35,10 @@ function getImageUrl(image) {
 }
 
 function formatPrice(price) {
-  const value = Number(price);
-  return Number.isFinite(value) ? `${value.toLocaleString('fr-FR')} FCFA` : 'Prix à confirmer';
+  const value = Number(String(price ?? '').replace(/[^\d.-]/g, ''));
+  return Number.isFinite(value) && value > 0
+    ? `${value.toLocaleString('fr-FR')} FCFA`
+    : 'Prix à confirmer';
 }
 
 function ProductImage({ product, className = '' }) {
@@ -61,7 +75,7 @@ function ProductImage({ product, className = '' }) {
 }
 
 function ProductCard({ product, index, onOpen, onAdd, adding, compact = false }) {
-  const id = product.id || product._id || `${product.nom}-${index}`;
+  const id = getProductKey(product, index);
   return (
     <article
       className={`kanari-product-card group flex h-full cursor-pointer flex-col overflow-hidden rounded-[1.65rem] border border-slate-200 bg-white shadow-[0_8px_28px_rgba(6,26,58,0.06)] transition-all duration-300 hover:-translate-y-1 hover:border-[#F2B632] hover:shadow-[0_18px_45px_rgba(6,26,58,0.13)] ${
@@ -111,19 +125,19 @@ function ProductCard({ product, index, onOpen, onAdd, adding, compact = false })
           </div>
           <button
             type="button"
-            disabled={adding === String(id)}
+            disabled={adding === id}
             onClick={event => {
               event.stopPropagation();
-              onAdd(product);
+              onAdd(product, index);
             }}
             className="inline-flex min-h-[46px] shrink-0 items-center justify-center gap-2 rounded-xl bg-[#F2B632] px-4 py-3 text-sm font-extrabold text-[#061A3A] shadow-md shadow-amber-500/15 transition hover:-translate-y-0.5 hover:bg-[#E5A91F] active:scale-95 disabled:cursor-wait disabled:opacity-70"
           >
-            {adding === String(id) ? (
+            {adding === id ? (
               <Loader2 size={18} className="animate-spin" />
             ) : (
               <ShoppingCart size={18} />
             )}
-            <span>{adding === String(id) ? 'Ajout…' : 'Ajouter'}</span>
+            <span>{adding === id ? 'Ajout…' : 'Ajouter'}</span>
           </button>
         </div>
       </div>
@@ -133,7 +147,7 @@ function ProductCard({ product, index, onOpen, onAdd, adding, compact = false })
 
 export default function VoirProduits() {
   const navigate = useNavigate();
-  const { ajouterAuPanier } = usePanier();
+  const { ajouterAuPanier, nombreArticles = 0 } = usePanier();
   const carouselRef = useRef(null);
 
   const [produits, setProduits] = useState([]);
@@ -213,11 +227,15 @@ export default function VoirProduits() {
     return filtered;
   }, [produits, categorieActive, search, sort]);
 
-  const handleAdd = product => {
-    const id = String(product.id || product._id || product.nom);
+  const handleAdd = (product, fallbackIndex = 0) => {
+    const id = getProductKey(product, fallbackIndex);
     try {
       setAddingId(id);
-      ajouterAuPanier(product);
+      ajouterAuPanier({
+        ...product,
+        id: product.id ?? product._id ?? id,
+        quantite: 1,
+      });
       setNotice({ type: 'success', text: `${product.nom || 'Produit'} ajouté au panier.` });
     } catch (err) {
       console.error("Erreur ajout panier :", err);
@@ -269,13 +287,24 @@ export default function VoirProduits() {
         <div className="pointer-events-none absolute -right-20 -top-28 h-80 w-80 rounded-full border-[42px] border-white/[0.045]" />
         <div className="pointer-events-none absolute -bottom-28 right-[18%] h-64 w-64 rounded-full bg-[#F2B632]/[0.08] blur-2xl" />
         <div className="relative mx-auto max-w-7xl px-4 pb-9 pt-5 sm:px-6 sm:pb-14 sm:pt-7 lg:px-8">
-          <button
-            type="button"
-            onClick={() => navigate('/')}
-            className="mb-8 inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-white/15 bg-white/[0.07] px-4 py-2 text-sm font-bold text-blue-100 transition hover:-translate-x-1 hover:border-[#F2B632]/60 hover:text-[#F2B632]"
-          >
-            <ArrowLeft size={18} /> Retour à l'accueil
-          </button>
+          <div className="mb-8 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-white/15 bg-white/[0.07] px-4 py-2 text-sm font-bold text-blue-100 transition hover:-translate-x-1 hover:border-[#F2B632]/60 hover:text-[#F2B632]"
+            >
+              <ArrowLeft size={18} /> Retour à l'accueil
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigate('/panier')}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#F2B632] px-4 py-2 text-sm font-extrabold text-[#061A3A] shadow-lg transition hover:bg-[#E5A91F]"
+            >
+              <ShoppingCart size={18} />
+              <span>Mon Panier ({nombreArticles})</span>
+            </button>
+          </div>
 
           <div className="kanari-enter grid items-center gap-8 md:grid-cols-[1fr_auto]">
             <div className="max-w-2xl">
@@ -426,7 +455,7 @@ export default function VoirProduits() {
             >
               {produitsVedettes.map((product, index) => (
                 <ProductCard
-                  key={`featured-${product.id || product._id || index}`}
+                  key={`featured-${getProductKey(product, index)}-${index}`}
                   product={product}
                   index={index}
                   onOpen={setSelectedProduct}
@@ -489,7 +518,7 @@ export default function VoirProduits() {
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {produitsFiltres.map((product, index) => (
                 <ProductCard
-                  key={product.id || product._id || `${product.nom}-${index}`}
+                  key={`${getProductKey(product, index)}-${index}`}
                   product={product}
                   index={index}
                   onOpen={setSelectedProduct}

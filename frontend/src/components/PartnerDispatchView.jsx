@@ -45,6 +45,51 @@ function getStatusBadgeStyle(code) {
   };
 }
 
+function enrichPartnerMeta(partner) {
+  const baseMeta = partner?._meta || {};
+  const loc = resolveLocationContext(partner);
+  const hasExplicitCoords =
+    Number.isFinite(Number(partner?.latitude ?? partner?.lat)) &&
+    Number.isFinite(Number(partner?.longitude ?? partner?.lng));
+
+  return {
+    name:
+      baseMeta.name ||
+      partner?.nom ||
+      partner?.nomEntreprise ||
+      partner?.userFournisseur?.nom ||
+      'Partenaire Kanari',
+    serviceName:
+      baseMeta.serviceName ||
+      partner?.serviceFournisseur?.nom ||
+      partner?.serviceNom ||
+      partner?.categorie ||
+      partner?.specialite ||
+      'Service général',
+    phone:
+      baseMeta.phone ||
+      partner?.telephone ||
+      partner?.tel ||
+      partner?.userFournisseur?.telephone ||
+      '',
+    location: {
+      lat: loc.lat,
+      lng: loc.lng,
+      zoneLabel: baseMeta.zone || loc.label || 'Niamey',
+      sourceLabel: hasExplicitCoords ? 'GPS' : 'Zone / Ville',
+    },
+    availability: baseMeta.availability || {
+      code: 'AVAILABLE',
+      label: 'Disponible',
+      activeLoad: 0,
+      busyMissionsCount: 0,
+      busyOrdersCount: 0,
+    },
+    score: typeof baseMeta.score === 'number' ? baseMeta.score : 0,
+    reasons: Array.isArray(baseMeta.reasons) ? baseMeta.reasons : [],
+  };
+}
+
 export default function PartnerDispatchView({
   partners = [],
   missions = [],
@@ -59,9 +104,26 @@ export default function PartnerDispatchView({
   const [selectedPartnerId, setSelectedPartnerId] = useState(null);
   const [selectedContextItem, setSelectedContextItem] = useState(null);
 
+  const safePartners = useMemo(
+    () => (Array.isArray(partners) ? partners : []),
+    [partners]
+  );
+  const safeMissions = useMemo(
+    () => (Array.isArray(missions) ? missions : []),
+    [missions]
+  );
+  const safeOrders = useMemo(
+    () => (Array.isArray(orders) ? orders : []),
+    [orders]
+  );
+  const safeServices = useMemo(
+    () => (Array.isArray(services) ? services : []),
+    [services]
+  );
+
   // Missions ou commandes actives/en attente pour guider le dispatch
   const actionableItems = useMemo(() => {
-    const missionEntries = missions.map((m) => ({
+    const missionEntries = safeMissions.map((m) => ({
       kind: 'MISSION',
       id: m.id,
       title: m.serviceNom || m.besoin || `Mission #${m.id}`,
@@ -71,7 +133,7 @@ export default function PartnerDispatchView({
       raw: m,
     }));
 
-    const orderEntries = orders.map((o) => ({
+    const orderEntries = safeOrders.map((o) => ({
       kind: 'COMMANDE',
       id: o.id,
       title: `Commande #${o.id}`,
@@ -82,37 +144,49 @@ export default function PartnerDispatchView({
     }));
 
     return [...missionEntries, ...orderEntries].slice(0, 12);
-  }, [missions, orders]);
+  }, [safeMissions, safeOrders]);
 
   const targetLocation = useMemo(() => {
     if (!selectedContextItem?.raw) return null;
-    return resolveLocationContext(
-      selectedContextItem.raw,
-      selectedContextItem.subtitle
-    );
+    return resolveLocationContext(selectedContextItem.raw);
   }, [selectedContextItem]);
 
   const rankedPartners = useMemo(() => {
-    return smartSearchPartners({
-      partners,
+    const filtered = smartSearchPartners({
+      partners: safePartners,
       query,
       serviceFilter,
       availabilityFilter,
-      targetZone: targetLocation?.zoneLabel || '',
+      targetZone: targetLocation?.quartier || '',
       targetCoords: targetLocation
         ? { lat: targetLocation.lat, lng: targetLocation.lng }
         : null,
-      activeMissions: missions,
-      activeOrders: orders,
+      activeMissions: safeMissions,
+      activeOrders: safeOrders,
     });
+
+    // Repli de sécurité si un filtre trop strict vide la liste alors que des partenaires existent
+    const sourceList =
+      filtered.length === 0 &&
+      safePartners.length > 0 &&
+      !query.trim() &&
+      !serviceFilter &&
+      availabilityFilter === 'ALL'
+        ? safePartners
+        : filtered;
+
+    return sourceList.map((partner) => ({
+      ...partner,
+      _meta: enrichPartnerMeta(partner),
+    }));
   }, [
-    partners,
+    safePartners,
     query,
     serviceFilter,
     availabilityFilter,
     targetLocation,
-    missions,
-    orders,
+    safeMissions,
+    safeOrders,
   ]);
 
   const activePartner = useMemo(() => {
@@ -209,7 +283,7 @@ export default function PartnerDispatchView({
             className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800 focus:border-[#071936] focus:bg-white focus:outline-none"
           >
             <option value="">Tous les services</option>
-            {services.map((srv) => (
+            {safeServices.map((srv) => (
               <option key={srv.id || srv.nom} value={srv.nom}>
                 {srv.nom}
               </option>
@@ -306,7 +380,8 @@ export default function PartnerDispatchView({
               const meta = partner._meta;
               const badgeStyle = getStatusBadgeStyle(meta.availability.code);
               const StatusIcon = badgeStyle.icon;
-              const isSelected = activePartner && String(activePartner.id) === String(partner.id);
+              const isSelected =
+                activePartner && String(activePartner.id) === String(partner.id);
 
               return (
                 <div
@@ -377,7 +452,7 @@ export default function PartnerDispatchView({
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
                     <Link
-                      to={`/fournisseur/${partner.id}`}
+                      to={`/fournisseur-profil/${partner.id}`}
                       onClick={(e) => e.stopPropagation()}
                       className="inline-flex items-center gap-1 text-xs font-bold text-[#123D72] hover:underline"
                     >
@@ -492,7 +567,7 @@ export default function PartnerDispatchView({
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <Link
-                  to={`/fournisseur/${activePartner.id}`}
+                  to={`/fournisseur-profil/${activePartner.id}`}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#071936] px-3.5 py-2 text-xs font-bold text-white"
                 >
                   <span>Ouvrir la fiche complète</span>
