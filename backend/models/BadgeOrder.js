@@ -18,6 +18,15 @@ module.exports = (sequelize) => {
         type: DataTypes.INTEGER,
         allowNull: true,
       },
+      fournisseurId: {
+        type: DataTypes.INTEGER,
+        allowNull: true,
+      },
+      accountType: {
+        type: DataTypes.STRING(30),
+        allowNull: true,
+        defaultValue: 'client',
+      },
       fullName: {
         type: DataTypes.STRING(120),
         allowNull: false,
@@ -25,11 +34,28 @@ module.exports = (sequelize) => {
       badgeRole: {
         type: DataTypes.STRING(80),
         allowNull: false,
-        defaultValue: 'Partenaire Certifié',
+        defaultValue: 'Membre Kanari',
+      },
+      metier: {
+        type: DataTypes.STRING(120),
+        allowNull: true,
       },
       category: {
         type: DataTypes.STRING(120),
         allowNull: false,
+      },
+      activities: {
+        type: DataTypes.JSON,
+        allowNull: true,
+      },
+      photoUrl: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+      },
+      zoneIntervention: {
+        type: DataTypes.STRING(120),
+        allowNull: true,
+        defaultValue: 'Niamey',
       },
       promoCode: {
         type: DataTypes.STRING(40),
@@ -49,6 +75,11 @@ module.exports = (sequelize) => {
         type: DataTypes.BOOLEAN,
         allowNull: false,
         defaultValue: false,
+      },
+      badgeStatus: {
+        type: DataTypes.STRING(30),
+        allowNull: false,
+        defaultValue: 'ACTIF',
       },
       paidAt: {
         type: DataTypes.DATE,
@@ -72,6 +103,7 @@ module.exports = (sequelize) => {
         { fields: ['promoCode'] },
         { fields: ['badgePaid'] },
         { fields: ['status'] },
+        { fields: ['userId'] },
       ],
     }
   );

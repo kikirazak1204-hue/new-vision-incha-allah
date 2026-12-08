@@ -6,7 +6,6 @@ const router = express.Router();
 
 const { BadgeOrder, User, Fournisseur, Service } = require('../models');
 
-// Chargement automatique du middleware d'authentification quel que soit le nom du dossier/fichier
 function loadAuthMiddleware() {
   const candidates = [
     '../middleware/authMiddleware',
@@ -32,10 +31,49 @@ const ALLOWED_STATUSES = [
   'DELIVERED',
 ];
 
-function generateKanariId() {
+function generateKanariId(accountType = 'client') {
   const year = new Date().getFullYear();
+  const prefix =
+    accountType === 'admin'
+      ? 'ADM'
+      : accountType === 'partenaire'
+        ? 'PRT'
+        : 'CLI';
   const randomPart = crypto.randomBytes(3).toString('hex').toUpperCase();
-  return `KNR-${year}-${randomPart}`;
+  return `KNR-${prefix}-${year}-${randomPart}`;
+}
+
+function parseActivities(rawInput, fallbackText = '') {
+  const items = [];
+
+  if (Array.isArray(rawInput)) {
+    for (const entry of rawInput) {
+      if (typeof entry === 'string' && entry.trim()) {
+        items.push(entry.trim());
+      } else if (entry && typeof entry === 'object') {
+        const label = entry.nom || entry.name || entry.titre || entry.label;
+        if (label) items.push(String(label).trim());
+      }
+    }
+  } else if (typeof rawInput === 'string' && rawInput.trim()) {
+    for (const part of rawInput.split(/[,;/|]+/)) {
+      if (part.trim()) items.push(part.trim());
+    }
+  }
+
+  if (items.length === 0 && typeof fallbackText === 'string' && fallbackText.trim()) {
+    for (const part of fallbackText.split(/[,;/|]+/)) {
+      if (part.trim()) items.push(part.trim());
+    }
+  }
+
+  const seen = new Set();
+  return items.filter((it) => {
+    const key = it.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 // 1. Créer une commande de badge (utilisateur connecté uniquement)
@@ -44,9 +82,13 @@ router.post('/', protect, async (req, res) => {
     const {
       fullName,
       badgeRole,
+      metier,
       category,
+      activities,
       promoCode,
       supportType,
+      photoUrl,
+      zoneIntervention,
       amount = 0,
     } = req.body;
 
@@ -56,48 +98,75 @@ router.post('/', protect, async (req, res) => {
       });
     }
 
-    // Vérifier si l'utilisateur possède un profil Fournisseur enregistré
     const fournisseur = await Fournisseur.findOne({
       where: { userId: req.user.id },
       include: [{ model: Service, as: 'serviceFournisseur' }],
     });
 
     const isAdmin = req.user.role === 'admin';
+    const isPartner = Boolean(fournisseur) ||
+      ['fournisseur', 'prestataire', 'partenaire'].includes(
+        String(req.user.role || '').toLowerCase()
+      );
 
-    // Verrouillage anti-usurpation : pour un non-admin, on privilégie l'identité et le service enregistrés
+    const accountType = isAdmin ? 'admin' : isPartner ? 'partenaire' : 'client';
+
     const verifiedName = isAdmin
       ? String(fullName || req.user.nom || '').trim()
       : String(req.user.nom || fullName || '').trim();
 
     const registeredServiceName = fournisseur?.serviceFournisseur?.nom || '';
-    const verifiedCategory = isAdmin
-      ? String(category || registeredServiceName || '').trim()
-      : String(registeredServiceName || category || '').trim();
+    const resolvedMetier = String(
+      metier || registeredServiceName || category || ''
+    ).trim();
 
-    if (!verifiedName || !verifiedCategory) {
+    const resolvedActivities = parseActivities(
+      activities,
+      resolvedMetier || category || registeredServiceName
+    );
+
+    const verifiedCategory = String(
+      registeredServiceName ||
+        category ||
+        resolvedActivities[0] ||
+        (accountType === 'admin'
+          ? 'Coordination & Supervision'
+          : accountType === 'partenaire'
+            ? 'Prestation de Service'
+            : 'Client Kanari')
+    ).trim();
+
+    if (!verifiedName) {
       return res.status(400).json({
-        message: 'Nom complet et catégorie de service requis pour générer le badge.',
+        message: 'Le nom complet est requis pour générer le badge.',
       });
     }
 
-    const defaultRole =
-      fournisseur
-        ? 'Prestataire Certifié'
-        : req.user.role === 'admin'
-          ? 'Coordination Kanari'
-          : 'Partenaire Certifié';
+    const defaultRole = isAdmin
+      ? 'Coordinateur Réseau'
+      : isPartner
+        ? 'Partenaire Certifié'
+        : 'Client Vérifié';
 
     const kanariId =
       isAdmin && req.body.kanariId
         ? String(req.body.kanariId).trim().toUpperCase()
-        : generateKanariId();
+        : generateKanariId(accountType);
 
     const order = await BadgeOrder.create({
       kanariId,
       userId: req.user.id,
+      fournisseurId: fournisseur ? fournisseur.id : null,
+      accountType,
       fullName: verifiedName,
       badgeRole: String(badgeRole || defaultRole).trim(),
+      metier: resolvedMetier || verifiedCategory,
       category: verifiedCategory,
+      activities: resolvedActivities,
+      photoUrl: photoUrl ? String(photoUrl).trim() : null,
+      zoneIntervention: String(
+        zoneIntervention || req.user.ville || 'Niamey'
+      ).trim(),
       promoCode: String(promoCode).trim().toUpperCase(),
       supportType: String(
         supportType || 'Carte PVC Rigide (85,6 × 54 mm)'
@@ -151,16 +220,6 @@ router.get('/verify/:kanariId', optionalProtect, async (req, res) => {
 
     const order = await BadgeOrder.findOne({
       where: { kanariId: cleanId },
-      attributes: [
-        'kanariId',
-        'userId',
-        'fullName',
-        'badgeRole',
-        'category',
-        'badgePaid',
-        'status',
-        'createdAt',
-      ],
       include: [
         {
           model: User,
@@ -193,25 +252,53 @@ router.get('/verify/:kanariId', optionalProtect, async (req, res) => {
 
     const userData = order.userBadgeOrder || null;
     const fournisseurData = userData?.profilFournisseur || null;
-    const partnerProfileUrl = fournisseurData
-      ? `/fournisseur/${fournisseurData.id}`
+    const fournisseurId = order.fournisseurId || fournisseurData?.id || null;
+    const partnerProfileUrl = fournisseurId
+      ? `/fournisseur-profil/${fournisseurId}`
       : null;
+
+    const primaryCategory =
+      fournisseurData?.serviceFournisseur?.nom ||
+      order.metier ||
+      order.category ||
+      '';
+
+    const activitiesList = parseActivities(
+      order.activities,
+      [order.metier, fournisseurData?.serviceFournisseur?.nom, order.category]
+        .filter(Boolean)
+        .join(', ')
+    );
+
+    const resolvedAccountType =
+      order.accountType ||
+      (userData?.role === 'admin'
+        ? 'admin'
+        : fournisseurId ||
+            ['fournisseur', 'prestataire', 'partenaire'].includes(
+              String(userData?.role || '').toLowerCase()
+            )
+          ? 'partenaire'
+          : 'client');
 
     return res.json({
       valid: true,
       badge: {
         kanariId: order.kanariId,
         fullName: order.fullName,
+        accountType: resolvedAccountType,
         badgeRole: order.badgeRole,
-        category:
-          fournisseurData?.serviceFournisseur?.nom || order.category,
+        metier: order.metier || primaryCategory,
+        category: primaryCategory,
+        activities: activitiesList,
         badgePaid: order.badgePaid,
+        badgeStatus: order.badgeStatus || 'ACTIF',
         status: order.status,
         createdAt: order.createdAt,
-        avatar: userData?.avatar || null,
-        ville: userData?.ville || 'Niamey',
+        avatar: order.photoUrl || userData?.avatar || null,
+        ville: order.zoneIntervention || userData?.ville || 'Niamey',
         accountVerified: Boolean(userData?.verified),
-        fournisseurId: fournisseurData?.id || null,
+        fournisseurId,
         partnerProfileUrl,
       },
     });
