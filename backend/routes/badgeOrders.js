@@ -4,7 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const router = express.Router();
 
-const { BadgeOrder, User, Fournisseur, Service } = require('../models');
+const { BadgeOrder, Fournisseur, Service } = require('../models');
+const { verifyBadgeByKanariId } = require('../controllers/badgeOrderController');
 
 function loadAuthMiddleware() {
   const candidates = [
@@ -104,7 +105,8 @@ router.post('/', protect, async (req, res) => {
     });
 
     const isAdmin = req.user.role === 'admin';
-    const isPartner = Boolean(fournisseur) ||
+    const isPartner =
+      Boolean(fournisseur) ||
       ['fournisseur', 'prestataire', 'partenaire'].includes(
         String(req.user.role || '').toLowerCase()
       );
@@ -207,108 +209,10 @@ router.get('/my', protect, async (req, res) => {
   }
 });
 
-// 3. Vérification publique en lecture seule lors du scan du QR code
-router.get('/verify/:kanariId', optionalProtect, async (req, res) => {
-  try {
-    const cleanId = String(req.params.kanariId || '').trim().toUpperCase();
-    if (!cleanId) {
-      return res.status(400).json({
-        valid: false,
-        message: 'Identifiant de badge manquant.',
-      });
-    }
+// 3. Vérification publique déléguée au contrôleur unique
+router.get('/verify/:kanariId', optionalProtect, verifyBadgeByKanariId);
 
-    const order = await BadgeOrder.findOne({
-      where: { kanariId: cleanId },
-      include: [
-        {
-          model: User,
-          as: 'userBadgeOrder',
-          attributes: ['id', 'nom', 'avatar', 'ville', 'verified', 'role'],
-          include: [
-            {
-              model: Fournisseur,
-              as: 'profilFournisseur',
-              attributes: ['id', 'serviceId'],
-              include: [
-                {
-                  model: Service,
-                  as: 'serviceFournisseur',
-                  attributes: ['id', 'nom'],
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    });
-
-    if (!order) {
-      return res.status(404).json({
-        valid: false,
-        message: 'Badge introuvable dans le registre officiel Kanari.',
-      });
-    }
-
-    const userData = order.userBadgeOrder || null;
-    const fournisseurData = userData?.profilFournisseur || null;
-    const fournisseurId = order.fournisseurId || fournisseurData?.id || null;
-    const partnerProfileUrl = fournisseurId
-      ? `/fournisseur-profil/${fournisseurId}`
-      : null;
-
-    const primaryCategory =
-      fournisseurData?.serviceFournisseur?.nom ||
-      order.metier ||
-      order.category ||
-      '';
-
-    const activitiesList = parseActivities(
-      order.activities,
-      [order.metier, fournisseurData?.serviceFournisseur?.nom, order.category]
-        .filter(Boolean)
-        .join(', ')
-    );
-
-    const resolvedAccountType =
-      order.accountType ||
-      (userData?.role === 'admin'
-        ? 'admin'
-        : fournisseurId ||
-            ['fournisseur', 'prestataire', 'partenaire'].includes(
-              String(userData?.role || '').toLowerCase()
-            )
-          ? 'partenaire'
-          : 'client');
-
-    return res.json({
-      valid: true,
-      badge: {
-        kanariId: order.kanariId,
-        fullName: order.fullName,
-        accountType: resolvedAccountType,
-        badgeRole: order.badgeRole,
-        metier: order.metier || primaryCategory,
-        category: primaryCategory,
-        activities: activitiesList,
-        badgePaid: order.badgePaid,
-        badgeStatus: order.badgeStatus || 'ACTIF',
-        status: order.status,
-        createdAt: order.createdAt,
-        avatar: order.photoUrl || userData?.avatar || null,
-        ville: order.zoneIntervention || userData?.ville || 'Niamey',
-        accountVerified: Boolean(userData?.verified),
-        fournisseurId,
-        partnerProfileUrl,
-      },
-    });
-  } catch (error) {
-    console.error('Erreur GET /api/badge-orders/verify/:kanariId :', error);
-    return res.status(500).json({ message: 'Erreur serveur.' });
-  }
-});
-
-// 4. Admin : marquer le badge comme payé (débloque l'impression officielle)
+// 4. Admin : marquer le badge comme payé
 router.patch('/:id/mark-paid', protect, adminOnly, async (req, res) => {
   try {
     const order = await BadgeOrder.findByPk(req.params.id);
@@ -368,6 +272,7 @@ router.patch('/:id/status', protect, adminOnly, async (req, res) => {
 // 6. Admin : lister toutes les commandes de badges
 router.get('/', protect, adminOnly, async (req, res) => {
   try {
+    const { User } = require('../models');
     const orders = await BadgeOrder.findAll({
       include: [
         {
