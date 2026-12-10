@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const router = express.Router();
 
-const { BadgeOrder, Fournisseur, Service } = require('../models');
+const { BadgeOrder, Fournisseur, Service, User } = require('../models');
 const { verifyBadgeByKanariId } = require('../controllers/badgeOrderController');
 
 function loadAuthMiddleware() {
@@ -77,21 +77,10 @@ function parseActivities(rawInput, fallbackText = '') {
   });
 }
 
-// 1. Créer une commande de badge (utilisateur connecté uniquement)
+// 1. Créer une demande de badge : catégorie, service et rôle imposés côté serveur (non choisis par l'utilisateur)
 router.post('/', protect, async (req, res) => {
   try {
-    const {
-      fullName,
-      badgeRole,
-      metier,
-      category,
-      activities,
-      promoCode,
-      supportType,
-      photoUrl,
-      zoneIntervention,
-      amount = 0,
-    } = req.body;
+    const { promoCode, supportType, zoneIntervention, amount = 0 } = req.body;
 
     if (!promoCode) {
       return res.status(400).json({
@@ -112,48 +101,32 @@ router.post('/', protect, async (req, res) => {
       );
 
     const accountType = isAdmin ? 'admin' : isPartner ? 'partenaire' : 'client';
-
-    const verifiedName = isAdmin
-      ? String(fullName || req.user.nom || '').trim()
-      : String(req.user.nom || fullName || '').trim();
-
-    const registeredServiceName = fournisseur?.serviceFournisseur?.nom || '';
-    const resolvedMetier = String(
-      metier || registeredServiceName || category || ''
-    ).trim();
-
-    const resolvedActivities = parseActivities(
-      activities,
-      resolvedMetier || category || registeredServiceName
-    );
-
-    const verifiedCategory = String(
-      registeredServiceName ||
-        category ||
-        resolvedActivities[0] ||
-        (accountType === 'admin'
-          ? 'Coordination & Supervision'
-          : accountType === 'partenaire'
-            ? 'Prestation de Service'
-            : 'Client Kanari')
-    ).trim();
+    const verifiedName = String(req.user.nom || '').trim();
 
     if (!verifiedName) {
       return res.status(400).json({
-        message: 'Le nom complet est requis pour générer le badge.',
+        message: 'Identité du compte introuvable pour générer le badge.',
       });
     }
 
-    const defaultRole = isAdmin
+    const assignedServiceName = fournisseur?.serviceFournisseur?.nom || '';
+    const assignedCategory = isAdmin
+      ? 'Coordination & Supervision'
+      : isPartner
+        ? assignedServiceName || 'Expertise Référencée'
+        : 'Espace Membre Kanari';
+
+    const assignedRole = isAdmin
       ? 'Coordinateur Réseau'
       : isPartner
-        ? 'Partenaire Certifié'
-        : 'Client Vérifié';
+        ? 'Professionnel Référencé'
+        : 'Membre Vérifié';
 
-    const kanariId =
-      isAdmin && req.body.kanariId
-        ? String(req.body.kanariId).trim().toUpperCase()
-        : generateKanariId(accountType);
+    const assignedActivities = parseActivities(
+      assignedServiceName || assignedCategory
+    );
+
+    const kanariId = generateKanariId(accountType);
 
     const order = await BadgeOrder.create({
       kanariId,
@@ -161,26 +134,28 @@ router.post('/', protect, async (req, res) => {
       fournisseurId: fournisseur ? fournisseur.id : null,
       accountType,
       fullName: verifiedName,
-      badgeRole: String(badgeRole || defaultRole).trim(),
-      metier: resolvedMetier || verifiedCategory,
-      category: verifiedCategory,
-      activities: resolvedActivities,
-      photoUrl: photoUrl ? String(photoUrl).trim() : null,
+      badgeRole: assignedRole,
+      metier: assignedServiceName || assignedCategory,
+      category: assignedCategory,
+      activities: assignedActivities,
+      photoUrl: req.user.avatar || null,
       zoneIntervention: String(
         zoneIntervention || req.user.ville || 'Niamey'
       ).trim(),
       promoCode: String(promoCode).trim().toUpperCase(),
       supportType: String(
-        supportType || 'Carte PVC Rigide (85,6 × 54 mm)'
+        supportType || 'Consultation Numérique'
       ).trim(),
       amount: Math.max(0, Number(amount) || 0),
       badgePaid: false,
+      badgeStatus: 'EN_ATTENTE',
       paidAt: null,
       status: 'PENDING_PAYMENT',
     });
 
     return res.status(201).json({
-      message: 'Demande de badge enregistrée avec succès.',
+      message:
+        'Demande de badge transmise à l’administration pour validation officielle.',
       order,
       fournisseurId: fournisseur ? fournisseur.id : null,
     });
@@ -191,7 +166,9 @@ router.post('/', protect, async (req, res) => {
       });
     }
     console.error('Erreur POST /api/badge-orders :', error);
-    return res.status(500).json({ message: 'Erreur serveur lors de la commande.' });
+    return res.status(500).json({
+      message: 'Impossible d’enregistrer la demande de badge pour le moment.',
+    });
   }
 });
 
@@ -205,14 +182,61 @@ router.get('/my', protect, async (req, res) => {
     return res.json(orders);
   } catch (error) {
     console.error('Erreur GET /api/badge-orders/my :', error);
-    return res.status(500).json({ message: 'Erreur serveur.' });
+    return res.status(500).json({
+      message: 'Impossible de charger vos badges.',
+    });
   }
 });
 
 // 3. Vérification publique déléguée au contrôleur unique
 router.get('/verify/:kanariId', optionalProtect, verifyBadgeByKanariId);
 
-// 4. Admin : marquer le badge comme payé
+// 4. Admin : attribuer ou mettre à jour officiellement catégorie, service, rôle et activités
+router.patch('/:id/assign', protect, adminOnly, async (req, res) => {
+  try {
+    const order = await BadgeOrder.findByPk(req.params.id);
+    if (!order) {
+      return res.status(404).json({ message: 'Badge introuvable.' });
+    }
+
+    const { badgeRole, metier, category, activities, badgeStatus } = req.body;
+
+    if (typeof badgeRole === 'string' && badgeRole.trim()) {
+      order.badgeRole = badgeRole.trim();
+    }
+    if (typeof category === 'string' && category.trim()) {
+      order.category = category.trim();
+    }
+    if (typeof metier === 'string' && metier.trim()) {
+      order.metier = metier.trim();
+    } else if (typeof category === 'string' && category.trim()) {
+      order.metier = category.trim();
+    }
+    if (activities !== undefined) {
+      order.activities = parseActivities(
+        activities,
+        order.metier || order.category
+      );
+    }
+    if (typeof badgeStatus === 'string' && badgeStatus.trim()) {
+      order.badgeStatus = badgeStatus.trim().toUpperCase();
+    }
+
+    await order.save();
+
+    return res.json({
+      message: 'Attribution officielle mise à jour par l’administration.',
+      order,
+    });
+  } catch (error) {
+    console.error('Erreur PATCH /api/badge-orders/:id/assign :', error);
+    return res.status(500).json({
+      message: 'Erreur lors de l’attribution administrative du badge.',
+    });
+  }
+});
+
+// 5. Admin : marquer le badge comme payé / validé
 router.patch('/:id/mark-paid', protect, adminOnly, async (req, res) => {
   try {
     const order = await BadgeOrder.findByPk(req.params.id);
@@ -221,6 +245,7 @@ router.patch('/:id/mark-paid', protect, adminOnly, async (req, res) => {
     }
 
     order.badgePaid = true;
+    order.badgeStatus = 'ACTIF';
     order.paidAt = order.paidAt || new Date();
     if (order.status === 'PENDING_PAYMENT') {
       order.status = 'PAID_TO_PRINT';
@@ -229,16 +254,16 @@ router.patch('/:id/mark-paid', protect, adminOnly, async (req, res) => {
     await order.save();
 
     return res.json({
-      message: 'Badge marqué comme payé. Impression autorisée.',
+      message: 'Badge validé et marqué comme payé.',
       order,
     });
   } catch (error) {
     console.error('Erreur PATCH /api/badge-orders/:id/mark-paid :', error);
-    return res.status(500).json({ message: 'Erreur serveur.' });
+    return res.status(500).json({ message: 'Erreur lors de la validation.' });
   }
 });
 
-// 5. Admin : mettre à jour le statut de production/retrait
+// 6. Admin : mettre à jour le statut de production/retrait
 router.patch('/:id/status', protect, adminOnly, async (req, res) => {
   try {
     const nextStatus = String(req.body.status || '').trim().toUpperCase();
@@ -254,6 +279,7 @@ router.patch('/:id/status', protect, adminOnly, async (req, res) => {
     order.status = nextStatus;
     if (nextStatus !== 'PENDING_PAYMENT' && !order.badgePaid) {
       order.badgePaid = true;
+      order.badgeStatus = 'ACTIF';
       order.paidAt = order.paidAt || new Date();
     }
 
@@ -265,14 +291,13 @@ router.patch('/:id/status', protect, adminOnly, async (req, res) => {
     });
   } catch (error) {
     console.error('Erreur PATCH /api/badge-orders/:id/status :', error);
-    return res.status(500).json({ message: 'Erreur serveur.' });
+    return res.status(500).json({ message: 'Erreur lors de la mise à jour.' });
   }
 });
 
-// 6. Admin : lister toutes les commandes de badges
+// 7. Admin : lister toutes les commandes de badges
 router.get('/', protect, adminOnly, async (req, res) => {
   try {
-    const { User } = require('../models');
     const orders = await BadgeOrder.findAll({
       include: [
         {
@@ -286,7 +311,7 @@ router.get('/', protect, adminOnly, async (req, res) => {
     return res.json(orders);
   } catch (error) {
     console.error('Erreur GET /api/badge-orders :', error);
-    return res.status(500).json({ message: 'Erreur serveur.' });
+    return res.status(500).json({ message: 'Impossible de charger la liste.' });
   }
 });
 

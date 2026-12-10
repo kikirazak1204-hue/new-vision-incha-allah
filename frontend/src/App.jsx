@@ -73,6 +73,12 @@ import DashboardAdmin from './pages/AdminDashboard';
 import HistoriquePaiements from './pages/HistoriquePaiements';
 import FicheUtilisateur360 from './components/admin/FicheUtilisateur360';
 
+const API_BASE_URL = (
+  import.meta.env?.VITE_API_URL ||
+  process.env.REACT_APP_API_URL ||
+  'https://incha-allah-v2.onrender.com'
+).replace(/\/+$/, '');
+
 function hasAdminPrivileges(user) {
   if (!user) return false;
   if (String(user.role || '').toLowerCase() === 'admin') return true;
@@ -175,6 +181,71 @@ function AdminRouteGuard({ children }) {
 function BadgeGeneratorRoute() {
   const { currentUser, token, isAuthenticated } = useSessionState();
   const auth = useAuth() || {};
+  const [enrichedUser, setEnrichedUser] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!currentUser?.id || !token) {
+      setEnrichedUser(null);
+      return;
+    }
+
+    const roleStr = String(
+      currentUser.role || currentUser.type || ''
+    ).toLowerCase();
+    const shouldFetchFournisseur =
+      roleStr.includes('fournisseur') ||
+      roleStr.includes('prestataire') ||
+      roleStr.includes('partenaire') ||
+      Boolean(currentUser.fournisseurId);
+
+    if (!shouldFetchFournisseur) {
+      setEnrichedUser(null);
+      return;
+    }
+
+    fetch(`${API_BASE_URL}/api/fournisseurs/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const profil = data.data || data.fournisseur || data;
+        if (!profil || typeof profil !== 'object') return;
+
+        const serviceName =
+          profil.serviceFournisseur?.nom ||
+          profil.service?.nom ||
+          profil.serviceNom ||
+          profil.metier ||
+          profil.secteur ||
+          profil.nomEntreprise ||
+          '';
+
+        setEnrichedUser({
+          ...currentUser,
+          fournisseurId: profil.id || currentUser.fournisseurId,
+          profilFournisseur: profil,
+          serviceNom: serviceName || currentUser.serviceNom || '',
+          metier: serviceName || currentUser.metier || '',
+          telephone:
+            profil.telephone ||
+            profil.userFournisseur?.telephone ||
+            currentUser.telephone ||
+            currentUser.phone ||
+            '',
+          ville:
+            profil.quartier || profil.ville || currentUser.ville || 'Niamey',
+        });
+      })
+      .catch(() => {
+        if (active) setEnrichedUser(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [currentUser, token]);
 
   if (auth.loading) {
     return (
@@ -188,13 +259,14 @@ function BadgeGeneratorRoute() {
     return <Navigate to="/login" replace />;
   }
 
-  const normalizedUser = currentUser
+  const baseUser = enrichedUser || currentUser;
+  const normalizedUser = baseUser
     ? {
-        ...currentUser,
+        ...baseUser,
         fullName:
-          currentUser.fullName ||
-          [currentUser.prenom, currentUser.nom].filter(Boolean).join(' ') ||
-          currentUser.nom,
+          baseUser.fullName ||
+          [baseUser.prenom, baseUser.nom].filter(Boolean).join(' ') ||
+          baseUser.nom,
       }
     : null;
 
@@ -236,8 +308,8 @@ function PremiumNavbar() {
   const displayName = currentUser?.nom
     ? currentUser.nom.split(' ')[0]
     : currentUser?.prenom
-    ? currentUser.prenom
-    : 'Mon Espace';
+      ? currentUser.prenom
+      : 'Mon Espace';
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#061A3A]/95 text-white shadow-lg shadow-[#061A3A]/15 backdrop-blur-md">
