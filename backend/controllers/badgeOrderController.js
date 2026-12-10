@@ -33,6 +33,25 @@ function parseActivities(rawInput, fallbackText = '') {
   });
 }
 
+function extractExactService(order, profil, service) {
+  const candidates = [
+    service?.nom,
+    order?.serviceNom,
+    order?.metier,
+    profil?.serviceNom,
+    profil?.metier,
+    order?.category,
+    profil?.nomEntreprise,
+  ];
+
+  for (const val of candidates) {
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim();
+    }
+  }
+  return null;
+}
+
 const verifyBadgeByKanariId = async (req, res) => {
   try {
     const kanariId = String(req.params.kanariId || '').trim().toUpperCase();
@@ -49,7 +68,7 @@ const verifyBadgeByKanariId = async (req, res) => {
         {
           model: User,
           as: 'userBadgeOrder',
-          attributes: ['id', 'nom', 'avatar', 'ville', 'verified', 'role'],
+          attributes: ['id', 'nom', 'telephone', 'avatar', 'ville', 'verified', 'role'],
           include: [
             {
               model: Fournisseur,
@@ -83,12 +102,10 @@ const verifyBadgeByKanariId = async (req, res) => {
       ? `/fournisseur-profil/${fournisseurId}`
       : null;
 
-    const primaryCategory =
-      service?.nom || order.metier || order.category || '';
-
+    const exactService = extractExactService(order, profil, service);
     const activitiesList = parseActivities(
       order.activities,
-      [order.metier, service?.nom, order.category].filter(Boolean).join(', ')
+      exactService || ''
     );
 
     const resolvedAccountType =
@@ -107,23 +124,20 @@ const verifyBadgeByKanariId = async (req, res) => {
       fullName:
         order.fullName || user?.nom || profil?.nomEntreprise || 'Membre Kanari',
       accountType: resolvedAccountType,
-      badgeRole:
-        order.badgeRole ||
-        (resolvedAccountType === 'admin'
-          ? 'Coordinateur Réseau'
-          : resolvedAccountType === 'partenaire'
-            ? 'Partenaire Certifié'
-            : 'Client Vérifié'),
-      metier: order.metier || primaryCategory,
-      category: primaryCategory,
+      badgeRole: order.badgeRole || null,
+      serviceNom: exactService,
+      metier: exactService,
+      category: exactService,
       activities: activitiesList,
+      telephone: user?.telephone || null,
       badgePaid: Boolean(order.badgePaid),
-      badgeStatus: order.badgeStatus || 'ACTIF',
-      status: order.status || (order.badgePaid ? 'PAID_TO_PRINT' : 'PENDING_PAYMENT'),
+      badgeStatus:
+        order.badgeStatus || (order.badgePaid ? 'ACTIF' : 'EN_ATTENTE'),
+      status:
+        order.status || (order.badgePaid ? 'PAID_TO_PRINT' : 'PENDING_PAYMENT'),
       ville: order.zoneIntervention || profil?.quartier || user?.ville || 'Niamey',
       fournisseurId,
       partnerProfileUrl,
-      serviceNom: service?.nom || order.category || null,
       avatar: order.photoUrl || user?.avatar || null,
       verified: Boolean(
         order.badgePaid || user?.verified || profil?.statut === 'CONFORME'
