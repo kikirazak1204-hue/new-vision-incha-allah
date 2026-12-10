@@ -8,6 +8,7 @@ import {
   Briefcase,
   Layers,
   MapPin,
+  Phone,
   CreditCard,
   SquareUserRound,
   Crown,
@@ -52,7 +53,7 @@ const MODEL_DESIGNS = {
     name: 'Administration Kanari',
     subtitle: 'Direction & Gouvernance',
     defaultRole: 'Direction & Coordination',
-    defaultService: 'Pilotage & Supervision Kanari',
+    defaultService: 'Coordination & Supervision Générale',
     prefix: 'ADM',
     surfaceClass:
       'bg-gradient-to-br from-[#041126] via-[#061A3A] to-[#1A1506] text-white border-[#F2B632]',
@@ -68,9 +69,9 @@ const MODEL_DESIGNS = {
   partenaire: {
     key: 'partenaire',
     name: 'Partenaire Référencé',
-    subtitle: 'Expertise & Service Officiel',
+    subtitle: 'Expertise & Prestation Officielle',
     defaultRole: 'Partenaire Certifié',
-    defaultService: 'Service Professionnel Attribué',
+    defaultService: 'Prestation & Service Professionnel',
     prefix: 'PRT',
     surfaceClass:
       'bg-gradient-to-br from-[#061A3A] via-[#0C2E63] to-[#134287] text-white border-[#F2B632]/80',
@@ -88,7 +89,7 @@ const MODEL_DESIGNS = {
     name: 'Agent Opérationnel',
     subtitle: 'Terrain, Suivi & Relais',
     defaultRole: 'Agent Opérationnel',
-    defaultService: 'Coordination & Relais Terrain',
+    defaultService: 'Suivi Terrain & Relais Opérationnel',
     prefix: 'AGT',
     surfaceClass:
       'bg-gradient-to-br from-[#051836] via-[#0A2B5C] to-[#0E3A4D] text-white border-sky-300/80',
@@ -106,7 +107,7 @@ const MODEL_DESIGNS = {
     name: 'Stagiaire Encadré',
     subtitle: 'Parcours & Immersion Kanari',
     defaultRole: 'Stagiaire Officiel',
-    defaultService: 'Parcours Encadré Kanari',
+    defaultService: 'Stage & Immersion Professionnelle',
     prefix: 'STG',
     surfaceClass:
       'bg-gradient-to-br from-[#061A3A] via-[#0A2D45] to-[#0D3B38] text-white border-emerald-300/75',
@@ -124,7 +125,7 @@ const MODEL_DESIGNS = {
     name: 'Membre & Client',
     subtitle: 'Carte Membre Privilège',
     defaultRole: 'Membre Vérifié',
-    defaultService: 'Espace Membre Kanari',
+    defaultService: 'Accompagnement & Services Membres',
     prefix: 'MBR',
     surfaceClass:
       'bg-gradient-to-br from-[#061A3A] via-[#0E2447] to-[#262014] text-white border-amber-200/75',
@@ -150,7 +151,11 @@ function resolveModelKey(user) {
   }
   const combined = `${user.role || ''} ${user.type || ''} ${user.accountType || ''} ${user.badgeRole || ''} ${user.category || ''}`.toLowerCase();
   if (combined.includes('stag')) return 'stagiaire';
-  if (combined.includes('agent') || combined.includes('terrain') || combined.includes('supervis')) {
+  if (
+    combined.includes('agent') ||
+    combined.includes('terrain') ||
+    combined.includes('supervis')
+  ) {
     return 'agent';
   }
   if (
@@ -211,18 +216,31 @@ export default function KanariBadgeGenerator({ user, token }) {
     user?.nom ||
     'Membre Kanari';
 
-  // Rôle verrouillé : défini uniquement par l'administration / le compte (jamais modifiable par l'utilisateur)
   const lockedRole = useMemo(() => {
     const serverRole = String(user?.badgeRole || '').trim();
     if (serverRole) return serverRole;
     return activeModel.defaultRole;
   }, [user?.badgeRole, activeModel.defaultRole]);
 
-  const assignedService =
-    user?.serviceNom ||
-    user?.metier ||
-    user?.category ||
-    activeModel.defaultService;
+  const clearServiceName = useMemo(() => {
+    const rawService = String(
+      user?.serviceNom || user?.metier || user?.category || ''
+    ).trim();
+    if (rawService) return rawService;
+    return activeModel.defaultService;
+  }, [user?.serviceNom, user?.metier, user?.category, activeModel.defaultService]);
+
+  const phoneNumber = useMemo(() => {
+    const rawPhone = String(
+      user?.telephone ||
+        user?.phone ||
+        user?.tel ||
+        user?.numero ||
+        user?.contact ||
+        ''
+    ).trim();
+    return rawPhone || 'Non renseigné';
+  }, [user]);
 
   const assignedActivities = useMemo(() => {
     if (Array.isArray(user?.activities) && user.activities.length > 0) {
@@ -234,8 +252,8 @@ export default function KanariBadgeGenerator({ user, token }) {
         .map((s) => s.trim())
         .filter(Boolean);
     }
-    return [assignedService];
-  }, [user?.activities, assignedService]);
+    return [clearServiceName];
+  }, [user?.activities, clearServiceName]);
 
   const zoneIntervention = user?.ville || 'Niamey';
   const [kanariId, setKanariId] = useState(() =>
@@ -274,7 +292,7 @@ export default function KanariBadgeGenerator({ user, token }) {
     try {
       const isVertical = cardShape === 'vertical';
       const width = isVertical ? 680 : 1040;
-      const height = isVertical ? 960 : 620;
+      const height = isVertical ? 980 : 640;
 
       const canvas = document.createElement('canvas');
       canvas.width = width;
@@ -295,53 +313,65 @@ export default function KanariBadgeGenerator({ user, token }) {
       const logoImg = await loadImage('/logo-kanari.jpg');
 
       if (!flipped) {
-        drawRoundedRect(ctx, 52, 50, 84, 84, 18);
+        drawRoundedRect(ctx, 52, 48, 84, 84, 18);
         ctx.fillStyle = '#FFFFFF';
         ctx.fill();
         if (logoImg) {
-          ctx.drawImage(logoImg, 62, 60, 64, 64);
+          ctx.drawImage(logoImg, 62, 58, 64, 64);
         }
 
         ctx.fillStyle = activeModel.canvasAccent;
         ctx.font = 'bold 26px sans-serif';
-        ctx.fillText('KANARI SERVICE', 154, 84);
+        ctx.fillText('KANARI SERVICE', 154, 82);
 
         ctx.fillStyle = '#E2E8F0';
-        ctx.font = '20px sans-serif';
-        ctx.fillText(activeModel.name.toUpperCase(), 154, 118);
+        ctx.font = '19px sans-serif';
+        ctx.fillText(activeModel.name.toUpperCase(), 154, 116);
 
         const pillW = Math.min(340, ctx.measureText(lockedRole).width + 44);
         const pillX = width - pillW - 52;
-        drawRoundedRect(ctx, pillX, 54, pillW, 44, 22);
+        drawRoundedRect(ctx, pillX, 52, pillW, 44, 22);
         ctx.fillStyle = activeModel.canvasBadgeBg;
         ctx.fill();
         ctx.fillStyle = activeModel.canvasBadgeText;
         ctx.font = 'bold 18px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(lockedRole, pillX + pillW / 2, 82);
+        ctx.fillText(lockedRole, pillX + pillW / 2, 80);
         ctx.textAlign = 'left';
 
         ctx.fillStyle = activeModel.canvasAccent;
-        ctx.font = 'bold 20px sans-serif';
-        ctx.fillText(assignedService.toUpperCase(), 52, isVertical ? 210 : 215);
+        ctx.font = 'bold 21px sans-serif';
+        ctx.fillText(
+          `SERVICE : ${clearServiceName.toUpperCase()}`,
+          52,
+          isVertical ? 205 : 208
+        );
 
         ctx.fillStyle = '#FFFFFF';
-        ctx.font = 'bold 44px sans-serif';
-        ctx.fillText(fullName, 52, isVertical ? 268 : 272);
+        ctx.font = 'bold 42px sans-serif';
+        ctx.fillText(fullName, 52, isVertical ? 260 : 262);
+
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = 'bold 21px sans-serif';
+        ctx.fillText(
+          `Tél : ${phoneNumber}`,
+          52,
+          isVertical ? 305 : 306
+        );
 
         ctx.fillStyle = '#CBD5E1';
-        ctx.font = '20px sans-serif';
+        ctx.font = '19px sans-serif';
         ctx.fillText(
           `Activités : ${assignedActivities.slice(0, 4).join(' • ')}`,
           52,
-          isVertical ? 320 : 325
+          isVertical ? 348 : 348
         );
 
         const qrCanvas = qrWrapperRef.current?.querySelector('canvas');
         if (qrCanvas) {
-          const qrSize = isVertical ? 210 : 185;
+          const qrSize = isVertical ? 205 : 180;
           const qrX = isVertical ? (width - qrSize) / 2 : width - qrSize - 56;
-          const qrY = isVertical ? 380 : 185;
+          const qrY = isVertical ? 395 : 185;
           drawRoundedRect(ctx, qrX - 14, qrY - 14, qrSize + 28, qrSize + 28, 22);
           ctx.fillStyle = '#FFFFFF';
           ctx.fill();
@@ -356,13 +386,13 @@ export default function KanariBadgeGenerator({ user, token }) {
         ctx.stroke();
 
         ctx.fillStyle = activeModel.canvasAccent;
-        ctx.font = 'bold 22px monospace';
+        ctx.font = 'bold 21px monospace';
         ctx.fillText(`ID : ${kanariId}`, 52, height - 50);
 
         ctx.fillStyle = '#E2E8F0';
-        ctx.font = '20px sans-serif';
+        ctx.font = '19px sans-serif';
         ctx.textAlign = 'right';
-        ctx.fillText(`${zoneIntervention} • Badge Numérique Officiel`, width - 52, height - 50);
+        ctx.fillText(`${zoneIntervention} • Badge Officiel Kanari`, width - 52, height - 50);
         ctx.textAlign = 'left';
       } else {
         ctx.fillStyle = activeModel.canvasAccent;
@@ -370,36 +400,37 @@ export default function KanariBadgeGenerator({ user, token }) {
         ctx.fillText('VERSO OFFICIEL • ATTESTATION KANARI', 52, 86);
 
         ctx.fillStyle = '#FFFFFF';
-        ctx.font = 'bold 24px sans-serif';
-        ctx.fillText(`Titulaire : ${fullName}`, 52, 165);
-        ctx.fillText(`Modèle : ${activeModel.name}`, 52, 215);
-        ctx.fillText(`Rôle : ${lockedRole}`, 52, 265);
-        ctx.fillText(`Service : ${assignedService}`, 52, 315);
+        ctx.font = 'bold 23px sans-serif';
+        ctx.fillText(`Titulaire : ${fullName}`, 52, 155);
+        ctx.fillText(`Rôle : ${lockedRole}`, 52, 202);
+        ctx.fillText(`Service : ${clearServiceName}`, 52, 249);
+        ctx.fillText(`Téléphone : ${phoneNumber}`, 52, 296);
+        ctx.fillText(`Zone : ${zoneIntervention}`, 52, 343);
 
         ctx.fillStyle = '#CBD5E1';
-        ctx.font = '20px sans-serif';
+        ctx.font = '19px sans-serif';
         ctx.fillText(
-          `Activités : ${assignedActivities.join(' • ')} • Zone : ${zoneIntervention}`,
+          `Activités : ${assignedActivities.join(' • ')}`,
           52,
-          375
+          395
         );
 
-        drawRoundedRect(ctx, 52, height - 185, width - 104, 110, 18);
+        drawRoundedRect(ctx, 52, height - 180, width - 104, 108, 18);
         ctx.fillStyle = 'rgba(255,255,255,0.07)';
         ctx.fill();
         ctx.fillStyle = '#F8FAFC';
-        ctx.font = '19px sans-serif';
+        ctx.font = '18px sans-serif';
         ctx.fillText(
           `Vérification officielle : ${verificationUrl}`,
           76,
-          height - 135
+          height - 132
         );
         ctx.fillStyle = activeModel.canvasAccent;
-        ctx.font = '18px sans-serif';
+        ctx.font = '17px sans-serif';
         ctx.fillText(
-          'Document numérique Kanari Service — Impression directe utilisateur désactivée.',
+          'Document numérique Kanari Service — Attribution contrôlée par l’administration.',
           76,
-          height - 98
+          height - 96
         );
       }
 
@@ -483,10 +514,10 @@ export default function KanariBadgeGenerator({ user, token }) {
 
   const shapeClasses =
     cardShape === 'vertical'
-      ? 'mx-auto max-w-[350px] min-h-[490px]'
+      ? 'mx-auto max-w-[350px] min-h-[500px]'
       : cardShape === 'premium'
-        ? 'mx-auto max-w-[550px] min-h-[325px] ring-2 ring-[#F2B632]'
-        : 'mx-auto max-w-[550px] min-h-[315px]';
+        ? 'mx-auto max-w-[560px] min-h-[330px] ring-2 ring-[#F2B632]'
+        : 'mx-auto max-w-[560px] min-h-[320px]';
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 pb-10">
@@ -665,7 +696,7 @@ export default function KanariBadgeGenerator({ user, token }) {
                 </div>
 
                 <div
-                  className={`my-5 flex ${
+                  className={`my-4 flex ${
                     cardShape === 'vertical'
                       ? 'flex-col items-center text-center'
                       : 'items-center justify-between gap-4'
@@ -673,13 +704,22 @@ export default function KanariBadgeGenerator({ user, token }) {
                 >
                   <div className="min-w-0 flex-1">
                     <div
-                      className={`text-[11px] font-bold uppercase tracking-wider ${activeModel.accentText}`}
+                      className={`text-[11px] font-extrabold uppercase tracking-wider ${activeModel.accentText}`}
                     >
-                      {assignedService}
+                      Service : {clearServiceName}
                     </div>
                     <h2 className="mt-1 truncate text-xl font-black tracking-tight sm:text-2xl">
                       {fullName}
                     </h2>
+
+                    <div
+                      className={`mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold text-white/95 ${
+                        cardShape === 'vertical' ? 'justify-center' : ''
+                      }`}
+                    >
+                      <Phone size={13} className={activeModel.accentText} />
+                      <span>{phoneNumber}</span>
+                    </div>
 
                     <div
                       className={`mt-2.5 flex flex-wrap gap-1.5 ${
@@ -749,10 +789,25 @@ export default function KanariBadgeGenerator({ user, token }) {
                       />
                       <div>
                         <span className="font-bold text-slate-300">
-                          Rôle &amp; Service attribués :{' '}
+                          Service &amp; Rôle attribués :{' '}
                         </span>
                         <span className="font-extrabold text-white">
-                          {lockedRole} — {assignedService}
+                          {clearServiceName} ({lockedRole})
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-2.5">
+                      <Phone
+                        size={15}
+                        className={`mt-0.5 shrink-0 ${activeModel.accentText}`}
+                      />
+                      <div>
+                        <span className="font-bold text-slate-300">
+                          Numéro de contact :{' '}
+                        </span>
+                        <span className="font-extrabold text-white">
+                          {phoneNumber}
                         </span>
                       </div>
                     </div>
@@ -795,7 +850,7 @@ export default function KanariBadgeGenerator({ user, token }) {
                       to={`/badge/${encodeURIComponent(kanariId)}`}
                       className={`underline ${activeModel.accentText}`}
                     >
-                      Vérifier le badge en ligne
+                      Ouvrir la fiche publique
                     </Link>
                     <span className="text-slate-300">Format numérique PNG</span>
                   </div>
@@ -851,6 +906,20 @@ export default function KanariBadgeGenerator({ user, token }) {
 
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">
+                Numéro de téléphone
+              </label>
+              <input
+                type="text"
+                value={phoneNumber}
+                readOnly
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-700"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">
                 Rôle attribué (non modifiable)
               </label>
               <input
@@ -860,32 +929,30 @@ export default function KanariBadgeGenerator({ user, token }) {
                 className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-sm font-bold text-slate-700"
               />
             </div>
-          </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">
-                Catégorie / Service officiel
+                Service officiel
               </label>
               <input
                 type="text"
-                value={assignedService}
+                value={clearServiceName}
                 readOnly
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-700"
               />
             </div>
+          </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                Identifiant Kanari
-              </label>
-              <input
-                type="text"
-                value={kanariId}
-                readOnly
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm font-bold text-slate-700"
-              />
-            </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">
+              Identifiant Kanari
+            </label>
+            <input
+              type="text"
+              value={kanariId}
+              readOnly
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm font-bold text-slate-700"
+            />
           </div>
 
           <div>
