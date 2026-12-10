@@ -15,8 +15,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
-  Plus,
-  X,
+  Lock,
+  Sparkles,
 } from 'lucide-react';
 
 const API_BASE_URL = (
@@ -28,283 +28,418 @@ const API_BASE_URL = (
 const CARD_SHAPES = [
   {
     id: 'horizontal',
-    label: 'Carte Corporate (Format Carte)',
-    hint: 'Lignes sobres et structurées',
+    label: 'Format Carte (85,6 × 54 mm)',
+    hint: 'Équilibre exécutif recto-verso',
     icon: CreditCard,
   },
   {
     id: 'vertical',
-    label: 'Badge Portrait (Format Vertical)',
-    hint: 'Mise en valeur photo & identité',
+    label: 'Format Badge Portrait',
+    hint: 'Lecture verticale soignée',
     icon: SquareUserRound,
   },
   {
     id: 'premium',
-    label: 'Signature Or (Finition Cadre)',
-    hint: 'Bordure or et prestige Kanari',
+    label: 'Édition Cadre Or',
+    hint: 'Finition dorée renforcée',
     icon: Crown,
   },
 ];
 
-const PROFILE_THEMES = [
-  {
-    key: 'direction',
-    label: 'Direction & Coordination',
-    roleTitle: 'Coordinateur Réseau',
-    sectorLabel: 'Direction & Supervision',
-    accentBg: 'from-[#061A3A] via-[#0B2959] to-[#123D72]',
-    badgePill: 'bg-[#F2B632] text-[#061A3A]',
-    borderTone: 'border-[#F2B632]/70',
-    idPrefix: 'DIR',
+const MODEL_DESIGNS = {
+  admin: {
+    key: 'admin',
+    name: 'Administration Kanari',
+    subtitle: 'Direction & Gouvernance',
+    defaultRole: 'Direction & Coordination',
+    defaultService: 'Pilotage & Supervision Kanari',
+    prefix: 'ADM',
+    surfaceClass:
+      'bg-gradient-to-br from-[#041126] via-[#061A3A] to-[#1A1506] text-white border-[#F2B632]',
+    topBarClass: 'bg-[#F2B632] text-[#061A3A]',
+    accentText: 'text-[#F2B632]',
+    pillClass: 'bg-[#F2B632] text-[#061A3A]',
+    tagClass: 'bg-[#F2B632]/15 text-amber-200 border-[#F2B632]/40',
+    canvasBgStart: '#041126',
+    canvasBgEnd: '#1A1506',
+    canvasAccent: '#F2B632',
+    canvasBadgeBg: '#F2B632',
+    canvasBadgeText: '#061A3A',
   },
-  {
-    key: 'technique',
-    label: 'Expertise Technique & Métiers',
-    roleTitle: 'Spécialiste Référencé',
-    sectorLabel: 'Intervention & Technique',
-    accentBg: 'from-[#061A3A] via-[#0F3566] to-[#17508A]',
-    badgePill: 'bg-sky-300 text-[#061A3A]',
-    borderTone: 'border-sky-300/60',
-    idPrefix: 'TEC',
+  partenaire: {
+    key: 'partenaire',
+    name: 'Partenaire Référencé',
+    subtitle: 'Expertise & Service Officiel',
+    defaultRole: 'Partenaire Certifié',
+    defaultService: 'Service Professionnel Attribué',
+    prefix: 'PRT',
+    surfaceClass:
+      'bg-gradient-to-br from-[#061A3A] via-[#0C2E63] to-[#134287] text-white border-[#F2B632]/80',
+    topBarClass: 'bg-white/10 text-[#F2B632]',
+    accentText: 'text-[#F2B632]',
+    pillClass: 'bg-[#F2B632] text-[#061A3A]',
+    tagClass: 'bg-white/10 text-white border-white/20',
+    canvasBgStart: '#061A3A',
+    canvasBgEnd: '#134287',
+    canvasAccent: '#F2B632',
+    canvasBadgeBg: '#F2B632',
+    canvasBadgeText: '#061A3A',
   },
-  {
-    key: 'commerce',
-    label: 'Commerce & Fournitures',
-    roleTitle: 'Maison Référencée',
-    sectorLabel: 'Commerce & Approvisionnement',
-    accentBg: 'from-[#061A3A] via-[#132C54] to-[#2B2412]',
-    badgePill: 'bg-[#F2B632] text-[#061A3A]',
-    borderTone: 'border-[#F2B632]/80',
-    idPrefix: 'COM',
+  agent: {
+    key: 'agent',
+    name: 'Agent Opérationnel',
+    subtitle: 'Terrain, Suivi & Relais',
+    defaultRole: 'Agent Opérationnel',
+    defaultService: 'Coordination & Relais Terrain',
+    prefix: 'AGT',
+    surfaceClass:
+      'bg-gradient-to-br from-[#051836] via-[#0A2B5C] to-[#0E3A4D] text-white border-sky-300/80',
+    topBarClass: 'bg-sky-400/20 text-sky-200',
+    accentText: 'text-sky-300',
+    pillClass: 'bg-sky-300 text-[#061A3A]',
+    tagClass: 'bg-sky-400/15 text-sky-100 border-sky-300/30',
+    canvasBgStart: '#051836',
+    canvasBgEnd: '#0E3A4D',
+    canvasAccent: '#7DD3FC',
+    canvasBadgeBg: '#7DD3FC',
+    canvasBadgeText: '#061A3A',
   },
-  {
-    key: 'sante',
-    label: 'Santé & Accompagnement',
-    roleTitle: 'Praticien Référencé',
-    sectorLabel: 'Santé & Assistance',
-    accentBg: 'from-[#061A3A] via-[#0A3847] to-[#0E5A68]',
-    badgePill: 'bg-teal-200 text-[#061A3A]',
-    borderTone: 'border-teal-300/60',
-    idPrefix: 'SAN',
+  stagiaire: {
+    key: 'stagiaire',
+    name: 'Stagiaire Encadré',
+    subtitle: 'Parcours & Immersion Kanari',
+    defaultRole: 'Stagiaire Officiel',
+    defaultService: 'Parcours Encadré Kanari',
+    prefix: 'STG',
+    surfaceClass:
+      'bg-gradient-to-br from-[#061A3A] via-[#0A2D45] to-[#0D3B38] text-white border-emerald-300/75',
+    topBarClass: 'bg-emerald-400/20 text-emerald-200',
+    accentText: 'text-emerald-300',
+    pillClass: 'bg-emerald-300 text-[#061A3A]',
+    tagClass: 'bg-emerald-400/15 text-emerald-100 border-emerald-300/30',
+    canvasBgStart: '#061A3A',
+    canvasBgEnd: '#0D3B38',
+    canvasAccent: '#6EE7B7',
+    canvasBadgeBg: '#6EE7B7',
+    canvasBadgeText: '#061A3A',
   },
-  {
-    key: 'transport',
-    label: 'Transport & Logistique',
-    roleTitle: 'Opérateur Mobilité',
-    sectorLabel: 'Transport & Logistique',
-    accentBg: 'from-[#061A3A] via-[#0D2E5E] to-[#1E447A]',
-    badgePill: 'bg-amber-200 text-[#061A3A]',
-    borderTone: 'border-amber-200/70',
-    idPrefix: 'TRN',
+  client: {
+    key: 'client',
+    name: 'Membre & Client',
+    subtitle: 'Carte Membre Privilège',
+    defaultRole: 'Membre Vérifié',
+    defaultService: 'Espace Membre Kanari',
+    prefix: 'MBR',
+    surfaceClass:
+      'bg-gradient-to-br from-[#061A3A] via-[#0E2447] to-[#262014] text-white border-amber-200/75',
+    topBarClass: 'bg-amber-200/15 text-amber-200',
+    accentText: 'text-amber-200',
+    pillClass: 'bg-amber-200 text-[#061A3A]',
+    tagClass: 'bg-amber-200/15 text-amber-100 border-amber-200/30',
+    canvasBgStart: '#061A3A',
+    canvasBgEnd: '#262014',
+    canvasAccent: '#FDE68A',
+    canvasBadgeBg: '#FDE68A',
+    canvasBadgeText: '#061A3A',
   },
-  {
-    key: 'membre',
-    label: 'Client & Membre Officiel',
-    roleTitle: 'Membre Vérifié',
-    sectorLabel: 'Espace Membre Kanari',
-    accentBg: 'from-[#061A3A] via-[#09234D] to-[#123D72]',
-    badgePill: 'bg-white text-[#061A3A]',
-    borderTone: 'border-white/30',
-    idPrefix: 'MBR',
-  },
-];
+};
 
-function resolveInitialTheme(user) {
-  if (!user) return 'membre';
+function resolveModelKey(user) {
+  if (!user) return 'client';
   if (
     user.isAdmin ||
     String(user.role || '').toLowerCase() === 'admin' ||
     Boolean(user.roleAdmin || user.habilitationAdmin)
   ) {
-    return 'direction';
+    return 'admin';
   }
-  const raw = `${user.role || ''} ${user.type || ''} ${user.category || ''} ${user.metier || ''}`.toLowerCase();
-  if (raw.includes('sant') || raw.includes('medic') || raw.includes('infirm')) return 'sante';
-  if (raw.includes('transp') || raw.includes('logis') || raw.includes('chauf') || raw.includes('livr')) {
-    return 'transport';
+  const combined = `${user.role || ''} ${user.type || ''} ${user.accountType || ''} ${user.badgeRole || ''} ${user.category || ''}`.toLowerCase();
+  if (combined.includes('stag')) return 'stagiaire';
+  if (combined.includes('agent') || combined.includes('terrain') || combined.includes('supervis')) {
+    return 'agent';
   }
-  if (raw.includes('comm') || raw.includes('fourn') || raw.includes('bout') || raw.includes('restau')) {
-    return 'commerce';
+  if (
+    combined.includes('fournisseur') ||
+    combined.includes('prestataire') ||
+    combined.includes('partenaire') ||
+    combined.includes('pro') ||
+    Boolean(user.serviceNom || user.metier)
+  ) {
+    return 'partenaire';
   }
-  if (raw.includes('fournisseur') || raw.includes('prestataire') || raw.includes('partenaire') || raw.includes('tech')) {
-    return 'technique';
-  }
-  return 'membre';
+  return 'client';
 }
 
-function buildKanariCode(user, prefix = 'MBR') {
+function buildKanariId(user, prefix) {
   if (user?.kanariId) return String(user.kanariId).toUpperCase();
   const year = new Date().getFullYear();
   const idPart = user?.id ? String(user.id).padStart(4, '0') : '0001';
   return `KNR-${prefix}-${year}-${idPart}`;
 }
 
-export default function KanariBadgeGenerator({ user, token }) {
-  const cardRef = useRef(null);
+function loadImage(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
 
-  const initialThemeKey = useMemo(() => resolveInitialTheme(user), [user]);
-  const [themeKey, setThemeKey] = useState(initialThemeKey);
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+export default function KanariBadgeGenerator({ user, token }) {
+  const qrWrapperRef = useRef(null);
+
+  const initialModelKey = useMemo(() => resolveModelKey(user), [user]);
+  const [selectedModelKey, setSelectedModelKey] = useState(initialModelKey);
   const [cardShape, setCardShape] = useState('horizontal');
   const [flipped, setFlipped] = useState(false);
 
-  const [fullName, setFullName] = useState('');
-  const [badgeRole, setBadgeRole] = useState('');
-  const [metier, setMetier] = useState('');
-  const [zoneIntervention, setZoneIntervention] = useState('Niamey');
-  const [activities, setActivities] = useState([]);
-  const [activityInput, setActivityInput] = useState('');
-  const [promoCode, setPromoCode] = useState('');
-  const [kanariId, setKanariId] = useState('');
+  const activeModel =
+    MODEL_DESIGNS[selectedModelKey] || MODEL_DESIGNS.client;
 
+  const fullName =
+    user?.fullName ||
+    [user?.prenom, user?.nom].filter(Boolean).join(' ') ||
+    user?.nom ||
+    'Membre Kanari';
+
+  const assignedRole =
+    user?.badgeRole || activeModel.defaultRole;
+
+  const assignedService =
+    user?.serviceNom ||
+    user?.metier ||
+    user?.category ||
+    activeModel.defaultService;
+
+  const assignedActivities = useMemo(() => {
+    if (Array.isArray(user?.activities) && user.activities.length > 0) {
+      return user.activities.filter(Boolean);
+    }
+    if (typeof user?.activities === 'string' && user.activities.trim()) {
+      return user.activities
+        .split(/[,;/|]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+    return [assignedService];
+  }, [user?.activities, assignedService]);
+
+  const zoneIntervention = user?.ville || 'Niamey';
+  const [kanariId, setKanariId] = useState(() =>
+    buildKanariId(user, activeModel.prefix)
+  );
+  const [promoCode, setPromoCode] = useState('');
   const [foreignRequest, setForeignRequest] = useState(false);
   const [foreignCountry, setForeignCountry] = useState('');
-  const [requestSent, setRequestSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
-  const activeTheme = useMemo(
-    () => PROFILE_THEMES.find((t) => t.key === themeKey) || PROFILE_THEMES[5],
-    [themeKey]
-  );
-
   useEffect(() => {
-    const resolvedName =
-      user?.fullName ||
-      [user?.prenom, user?.nom].filter(Boolean).join(' ') ||
-      user?.nom ||
-      '';
-    const nextTheme = resolveInitialTheme(user);
-    const themeObj =
-      PROFILE_THEMES.find((t) => t.key === nextTheme) || PROFILE_THEMES[5];
-
-    setThemeKey(nextTheme);
-    setFullName(resolvedName);
-    setBadgeRole(user?.badgeRole || themeObj.roleTitle);
-    setMetier(
-      user?.metier ||
-        user?.serviceNom ||
-        user?.category ||
-        themeObj.sectorLabel
-    );
-    setZoneIntervention(user?.ville || 'Niamey');
+    const resolvedKey = resolveModelKey(user);
+    const modelObj = MODEL_DESIGNS[resolvedKey] || MODEL_DESIGNS.client;
+    setSelectedModelKey(resolvedKey);
+    setKanariId(buildKanariId(user, modelObj.prefix));
     setPromoCode(
-      String(user?.promoCode || `KANARI-${themeObj.idPrefix}-${user?.id || '01'}`).toUpperCase()
+      String(
+        user?.promoCode || `KANARI-${modelObj.prefix}-${user?.id || '01'}`
+      ).toUpperCase()
     );
-    setKanariId(buildKanariCode(user, themeObj.idPrefix));
-
-    const initialActs = Array.isArray(user?.activities)
-      ? user.activities.filter(Boolean)
-      : typeof user?.activities === 'string'
-        ? user.activities.split(',').map((s) => s.trim()).filter(Boolean)
-        : [];
-    if (initialActs.length > 0) {
-      setActivities(initialActs);
-    } else if (user?.metier || user?.serviceNom || user?.category) {
-      setActivities([user.metier || user.serviceNom || user.category]);
-    } else {
-      setActivities([themeObj.sectorLabel]);
-    }
   }, [user]);
-
-  const handleSelectTheme = (nextKey) => {
-    const themeObj =
-      PROFILE_THEMES.find((t) => t.key === nextKey) || PROFILE_THEMES[5];
-    setThemeKey(nextKey);
-    setBadgeRole(themeObj.roleTitle);
-    if (!metier.trim() || PROFILE_THEMES.some((t) => t.sectorLabel === metier.trim())) {
-      setMetier(themeObj.sectorLabel);
-    }
-    if (!user?.kanariId) {
-      setKanariId(buildKanariCode(user, themeObj.idPrefix));
-    }
-  };
-
-  const handleAddActivity = () => {
-    const parts = activityInput
-      .split(/[,;/]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (parts.length === 0) return;
-
-    setActivities((prev) => {
-      const existing = new Set(prev.map((x) => x.toLowerCase()));
-      const merged = [...prev];
-      for (const p of parts) {
-        if (!existing.has(p.toLowerCase())) {
-          existing.add(p.toLowerCase());
-          merged.push(p);
-        }
-      }
-      return merged;
-    });
-    setActivityInput('');
-  };
-
-  const handleRemoveActivity = (itemToRemove) => {
-    setActivities((prev) => prev.filter((x) => x !== itemToRemove));
-  };
 
   const activeToken = token || localStorage.getItem('token') || '';
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
       : 'https://kanarie.vercel.app';
-  const effectiveId = kanariId || buildKanariCode(user, activeTheme.idPrefix);
-  const verificationUrl = `${origin}/badge/${encodeURIComponent(effectiveId)}`;
+  const verificationUrl = `${origin}/badge/${encodeURIComponent(kanariId)}`;
 
-  const canDownloadDigital =
-    Boolean(user?.badgePaid) ||
-    Boolean(user?.isAdmin) ||
-    String(user?.role || '').toLowerCase() === 'admin';
+  const handleDownloadDigitalBadge = async () => {
+    setFeedback(null);
+    setDownloading(true);
 
-  const handleDownloadDigitalCard = () => {
-    if (!canDownloadDigital) {
+    try {
+      const isVertical = cardShape === 'vertical';
+      const width = isVertical ? 680 : 1040;
+      const height = isVertical ? 960 : 620;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+
+      const grad = ctx.createLinearGradient(0, 0, width, height);
+      grad.addColorStop(0, activeModel.canvasBgStart);
+      grad.addColorStop(1, activeModel.canvasBgEnd);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+
+      // Cadre extérieur
+      ctx.strokeStyle = activeModel.canvasAccent;
+      ctx.lineWidth = cardShape === 'premium' ? 10 : 5;
+      drawRoundedRect(ctx, 18, 18, width - 36, height - 36, 32);
+      ctx.stroke();
+
+      const logoImg = await loadImage('/logo-kanari.jpg');
+
+      if (!flipped) {
+        // Logo carré blanc
+        drawRoundedRect(ctx, 52, 50, 84, 84, 18);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+        if (logoImg) {
+          ctx.drawImage(logoImg, 62, 60, 64, 64);
+        }
+
+        // Titre marque & modèle
+        ctx.fillStyle = activeModel.canvasAccent;
+        ctx.font = 'bold 26px sans-serif';
+        ctx.fillText('KANARI SERVICE', 154, 84);
+
+        ctx.fillStyle = '#E2E8F0';
+        ctx.font = '20px sans-serif';
+        ctx.fillText(activeModel.name.toUpperCase(), 154, 118);
+
+        // Pillule rôle
+        const pillW = Math.min(340, ctx.measureText(assignedRole).width + 44);
+        const pillX = width - pillW - 52;
+        drawRoundedRect(ctx, pillX, 54, pillW, 44, 22);
+        ctx.fillStyle = activeModel.canvasBadgeBg;
+        ctx.fill();
+        ctx.fillStyle = activeModel.canvasBadgeText;
+        ctx.font = 'bold 18px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(assignedRole, pillX + pillW / 2, 82);
+        ctx.textAlign = 'left';
+
+        // Service / Métier
+        ctx.fillStyle = activeModel.canvasAccent;
+        ctx.font = 'bold 20px sans-serif';
+        ctx.fillText(assignedService.toUpperCase(), 52, isVertical ? 210 : 215);
+
+        // Nom complet
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 44px sans-serif';
+        ctx.fillText(fullName, 52, isVertical ? 268 : 272);
+
+        // Activités
+        ctx.fillStyle = '#CBD5E1';
+        ctx.font = '20px sans-serif';
+        ctx.fillText(
+          `Activités : ${assignedActivities.slice(0, 4).join(' • ')}`,
+          52,
+          isVertical ? 320 : 325
+        );
+
+        // QR Code depuis le canvas généré par qrcode.react
+        const qrCanvas = qrWrapperRef.current?.querySelector('canvas');
+        if (qrCanvas) {
+          const qrSize = isVertical ? 210 : 185;
+          const qrX = isVertical ? (width - qrSize) / 2 : width - qrSize - 56;
+          const qrY = isVertical ? 380 : 185;
+          drawRoundedRect(ctx, qrX - 14, qrY - 14, qrSize + 28, qrSize + 28, 22);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fill();
+          ctx.drawImage(qrCanvas, qrX, qrY, qrSize, qrSize);
+        }
+
+        // Pied de carte
+        ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(52, height - 92);
+        ctx.lineTo(width - 52, height - 92);
+        ctx.stroke();
+
+        ctx.fillStyle = activeModel.canvasAccent;
+        ctx.font = 'bold 22px monospace';
+        ctx.fillText(`ID : ${kanariId}`, 52, height - 50);
+
+        ctx.fillStyle = '#E2E8F0';
+        ctx.font = '20px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(`${zoneIntervention} • Badge Numérique Officiel`, width - 52, height - 50);
+        ctx.textAlign = 'left';
+      } else {
+        // VERSO
+        ctx.fillStyle = activeModel.canvasAccent;
+        ctx.font = 'bold 26px sans-serif';
+        ctx.fillText('VERSO OFFICIEL • ATTESTATION KANARI', 52, 86);
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 24px sans-serif';
+        ctx.fillText(`Titulaire : ${fullName}`, 52, 165);
+        ctx.fillText(`Modèle : ${activeModel.name}`, 52, 215);
+        ctx.fillText(`Service / Fonction : ${assignedService}`, 52, 265);
+        ctx.fillText(`Zone : ${zoneIntervention}`, 52, 315);
+
+        ctx.fillStyle = '#CBD5E1';
+        ctx.font = '20px sans-serif';
+        ctx.fillText(
+          `Activités enregistrées : ${assignedActivities.join(' • ')}`,
+          52,
+          375
+        );
+
+        drawRoundedRect(ctx, 52, height - 185, width - 104, 110, 18);
+        ctx.fillStyle = 'rgba(255,255,255,0.07)';
+        ctx.fill();
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = '19px sans-serif';
+        ctx.fillText(
+          `Vérification officielle : ${verificationUrl}`,
+          76,
+          height - 135
+        );
+        ctx.fillStyle = activeModel.canvasAccent;
+        ctx.font = '18px sans-serif';
+        ctx.fillText(
+          'Document numérique Kanari Service — Impression directe utilisateur désactivée.',
+          76,
+          height - 98
+        );
+      }
+
+      const sideLabel = flipped ? 'VERSO' : 'RECTO';
+      const link = document.createElement('a');
+      link.download = `Kanari-${activeModel.key.toUpperCase()}-${kanariId}-${sideLabel}.png`;
+      link.href = canvas.toDataURL('image/png');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      setFeedback({
+        type: 'success',
+        text: `Badge numérique (${sideLabel} • ${activeModel.name}) téléchargé au format PNG.`,
+      });
+    } catch (err) {
+      console.error('Erreur téléchargement badge numérique :', err);
       setFeedback({
         type: 'error',
-        text: 'Le téléchargement numérique est activé après validation du dossier par Kanari.',
+        text: 'Impossible de générer le fichier image pour le moment.',
       });
-      return;
+    } finally {
+      setDownloading(false);
     }
-
-    const canvas = cardRef.current?.querySelector('canvas');
-    if (canvas) {
-      try {
-        const link = document.createElement('a');
-        link.download = `Badge-Kanari-${effectiveId}.png`;
-        link.href = canvas.toDataURL('image/png');
-        link.click();
-        setFeedback({
-          type: 'success',
-          text: `Version numérique du badge ${effectiveId} téléchargée.`,
-        });
-        return;
-      } catch (err) {
-        console.warn('Export canvas :', err);
-      }
-    }
-
-    setFeedback({
-      type: 'success',
-      text: `Badge numérique ${effectiveId} prêt sur votre espace.`,
-    });
   };
 
-  const handleSubmitBadgeDossier = async (e) => {
+  const handleSubmitRequest = async (e) => {
     e.preventDefault();
     setFeedback(null);
-
-    if (!fullName.trim() || !promoCode.trim()) {
-      setFeedback({
-        type: 'error',
-        text: 'Veuillez renseigner le nom complet et le code de référence.',
-      });
-      return;
-    }
-
-    const cleanActivities =
-      activities.length > 0
-        ? activities
-        : [metier.trim() || activeTheme.sectorLabel];
 
     try {
       setSubmitting(true);
@@ -315,23 +450,15 @@ export default function KanariBadgeGenerator({ user, token }) {
           ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
         },
         body: JSON.stringify({
-          kanariId: effectiveId.trim(),
-          fullName: fullName.trim(),
-          accountType:
-            themeKey === 'direction'
-              ? 'admin'
-              : themeKey === 'membre'
-                ? 'client'
-                : 'partenaire',
-          badgeRole: (badgeRole || activeTheme.roleTitle).trim(),
-          metier: (metier || activeTheme.sectorLabel).trim(),
-          category: (metier || activeTheme.sectorLabel).trim(),
-          activities: cleanActivities,
-          zoneIntervention: (zoneIntervention || 'Niamey').trim(),
-          promoCode: promoCode.trim().toUpperCase(),
+          promoCode: (
+            promoCode || `KANARI-${activeModel.prefix}-${user?.id || '01'}`
+          )
+            .trim()
+            .toUpperCase(),
+          zoneIntervention,
           supportType: foreignRequest
             ? `Demande exceptionnelle (${foreignCountry.trim() || 'Hors pays'})`
-            : `Numérique + Forme ${cardShape}`,
+            : `Numérique • Modèle ${activeModel.name} • ${cardShape}`,
           amount: 0,
         }),
       });
@@ -339,27 +466,26 @@ export default function KanariBadgeGenerator({ user, token }) {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error(
-          data.message ||
-            "La demande n'a pas pu être enregistrée. Vérifiez vos informations."
+          data.message || 'La demande n’a pas pu être enregistrée.'
         );
       }
 
       if (data.order?.kanariId) {
         setKanariId(data.order.kanariId);
       }
-      setRequestSent(true);
+
       setFeedback({
         type: 'success',
         text: foreignRequest
-          ? 'Votre fiche badge et votre demande exceptionnelle hors pays ont été transmises à la coordination.'
-          : 'Votre profil de badge professionnel est enregistré et synchronisé avec votre QR code.',
+          ? 'Demande exceptionnelle transmise à l’administration Kanari.'
+          : 'Votre demande de badge est enregistrée. La catégorie et le service restent attribués par l’administration.',
       });
     } catch (err) {
       setFeedback({
         type: 'error',
         text:
           err.message ||
-          'Connexion interrompue avec le serveur. Veuillez réessayer dans un instant.',
+          'Service temporairement indisponible. Veuillez réessayer.',
       });
     } finally {
       setSubmitting(false);
@@ -368,10 +494,10 @@ export default function KanariBadgeGenerator({ user, token }) {
 
   const shapeClasses =
     cardShape === 'vertical'
-      ? 'mx-auto max-w-[340px] min-h-[480px]'
+      ? 'mx-auto max-w-[350px] min-h-[490px]'
       : cardShape === 'premium'
-        ? 'mx-auto max-w-[540px] min-h-[320px] ring-2 ring-[#F2B632]'
-        : 'mx-auto max-w-[540px] min-h-[310px]';
+        ? 'mx-auto max-w-[550px] min-h-[325px] ring-2 ring-[#F2B632]'
+        : 'mx-auto max-w-[550px] min-h-[315px]';
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 pb-10">
@@ -385,10 +511,10 @@ export default function KanariBadgeGenerator({ user, token }) {
           />
           <div>
             <p className="text-[11px] font-extrabold uppercase tracking-widest text-[#F2B632]">
-              Kanari Identité Professionnelle
+              Kanari Identité &amp; Modèles Officiels
             </p>
             <h1 className="text-xl font-black sm:text-2xl">
-              Mon Badge Numérique &amp; Profil
+              Mon Badge Kanari ({activeModel.name})
             </h1>
           </div>
         </div>
@@ -405,42 +531,48 @@ export default function KanariBadgeGenerator({ user, token }) {
 
           <button
             type="button"
-            onClick={handleDownloadDigitalCard}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#F2B632] px-3.5 py-2 text-xs font-extrabold text-[#061A3A] transition hover:bg-[#e5a91f]"
+            onClick={handleDownloadDigitalBadge}
+            disabled={downloading}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#F2B632] px-3.5 py-2 text-xs font-extrabold text-[#061A3A] transition hover:bg-[#e5a91f] disabled:opacity-60"
           >
-            <Download size={15} />
-            <span>Version Numérique</span>
+            {downloading ? (
+              <Loader2 size={15} className="animate-spin" />
+            ) : (
+              <Download size={15} />
+            )}
+            <span>Télécharger Numérique (PNG)</span>
           </button>
         </div>
       </div>
 
-      {/* Choix du profil et de la forme de carte */}
-      <div className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:grid-cols-2">
-        <div>
-          <p className="mb-2.5 text-xs font-extrabold uppercase tracking-wider text-[#061A3A]">
-            1. Identité &amp; Catégorie du Badge
+      {/* Sélecteur de Modèle Visuel Premium par Profil + Forme */}
+      <div className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:grid-cols-12">
+        <div className="lg:col-span-7">
+          <p className="mb-2.5 flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#061A3A]">
+            <Sparkles size={14} className="text-[#F2B632]" />
+            <span>Modèle Visuel selon le Profil</span>
           </p>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {PROFILE_THEMES.map((item) => {
-              const selected = item.key === themeKey;
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
+            {Object.values(MODEL_DESIGNS).map((model) => {
+              const active = model.key === selectedModelKey;
               return (
                 <button
-                  key={item.key}
+                  key={model.key}
                   type="button"
-                  onClick={() => handleSelectTheme(item.key)}
-                  className={`rounded-xl border px-3.5 py-2.5 text-left transition ${
-                    selected
-                      ? 'border-[#061A3A] bg-[#061A3A] text-white shadow-sm'
-                      : 'border-slate-200 bg-slate-50 text-slate-800 hover:border-[#061A3A]/40'
+                  onClick={() => setSelectedModelKey(model.key)}
+                  className={`rounded-xl border p-3 text-left transition ${
+                    active
+                      ? 'border-[#061A3A] bg-[#061A3A] text-white shadow-sm ring-2 ring-[#F2B632]'
+                      : 'border-slate-200 bg-slate-50/70 text-slate-800 hover:bg-slate-100'
                   }`}
                 >
-                  <div className="text-xs font-extrabold">{item.label}</div>
+                  <div className="text-xs font-extrabold">{model.name}</div>
                   <div
                     className={`mt-0.5 text-[11px] ${
-                      selected ? 'text-[#F2B632]' : 'text-slate-500'
+                      active ? 'text-[#F2B632]' : 'text-slate-500'
                     }`}
                   >
-                    {item.roleTitle}
+                    {model.subtitle}
                   </div>
                 </button>
               );
@@ -448,9 +580,9 @@ export default function KanariBadgeGenerator({ user, token }) {
           </div>
         </div>
 
-        <div>
+        <div className="lg:col-span-5">
           <p className="mb-2.5 text-xs font-extrabold uppercase tracking-wider text-[#061A3A]">
-            2. Forme &amp; Présentation de la Carte
+            Forme de la Carte
           </p>
           <div className="space-y-2">
             {CARD_SHAPES.map((shape) => {
@@ -461,20 +593,20 @@ export default function KanariBadgeGenerator({ user, token }) {
                   key={shape.id}
                   type="button"
                   onClick={() => setCardShape(shape.id)}
-                  className={`flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                  className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left transition ${
                     active
                       ? 'border-[#F2B632] bg-[#FFFBEB] text-[#061A3A] ring-1 ring-[#F2B632]'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
                   <span
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
                       active
                         ? 'bg-[#061A3A] text-[#F2B632]'
                         : 'bg-slate-100 text-slate-600'
                     }`}
                   >
-                    <Icon size={18} />
+                    <Icon size={16} />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-extrabold">{shape.label}</div>
@@ -487,14 +619,12 @@ export default function KanariBadgeGenerator({ user, token }) {
         </div>
       </div>
 
-      {/* Aperçu Recto / Verso + Formulaire */}
+      {/* Aperçu Recto / Verso + Informations attribuées par l'administration */}
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Colonne Aperçu */}
-        <div className="space-y-3 lg:col-span-6" ref={cardRef}>
+        <div className="space-y-3 lg:col-span-6">
           {!flipped ? (
-            /* RECTO */
             <div
-              className={`${shapeClasses} relative flex flex-col justify-between overflow-hidden rounded-3xl border-2 ${activeTheme.borderTone} bg-gradient-to-br ${activeTheme.accentBg} p-6 text-white shadow-xl`}
+              className={`${shapeClasses} relative flex flex-col justify-between overflow-hidden rounded-3xl border-2 p-6 shadow-xl ${activeModel.surfaceClass}`}
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -506,19 +636,19 @@ export default function KanariBadgeGenerator({ user, token }) {
                     />
                   </div>
                   <div>
-                    <div className="text-xs font-black tracking-wider text-[#F2B632]">
+                    <div className={`text-xs font-black tracking-wider ${activeModel.accentText}`}>
                       KANARI SERVICE
                     </div>
-                    <div className="text-[11px] text-blue-100/90">
-                      {activeTheme.label}
+                    <div className="text-[11px] text-slate-200">
+                      {activeModel.name}
                     </div>
                   </div>
                 </div>
 
                 <span
-                  className={`rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide ${activeTheme.badgePill}`}
+                  className={`rounded-full px-3 py-1 text-[11px] font-extrabold uppercase tracking-wide ${activeModel.pillClass}`}
                 >
-                  {badgeRole || activeTheme.roleTitle}
+                  {assignedRole}
                 </span>
               </div>
 
@@ -530,37 +660,33 @@ export default function KanariBadgeGenerator({ user, token }) {
                 }`}
               >
                 <div className="min-w-0 flex-1">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-200/90">
-                    {metier || activeTheme.sectorLabel}
+                  <div
+                    className={`text-[11px] font-bold uppercase tracking-wider ${activeModel.accentText}`}
+                  >
+                    {assignedService}
                   </div>
                   <h2 className="mt-1 truncate text-xl font-black tracking-tight sm:text-2xl">
-                    {fullName || 'Nom du Membre'}
+                    {fullName}
                   </h2>
 
-                  {activities.length > 0 && (
-                    <div
-                      className={`mt-2.5 flex flex-wrap gap-1.5 ${
-                        cardShape === 'vertical' ? 'justify-center' : ''
-                      }`}
-                    >
-                      {activities.slice(0, 4).map((act) => (
-                        <span
-                          key={act}
-                          className="rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white"
-                        >
-                          {act}
-                        </span>
-                      ))}
-                      {activities.length > 4 && (
-                        <span className="rounded-md bg-[#F2B632]/20 px-2 py-0.5 text-[11px] font-bold text-[#F2B632]">
-                          +{activities.length - 4}
-                        </span>
-                      )}
-                    </div>
-                  )}
+                  <div
+                    className={`mt-2.5 flex flex-wrap gap-1.5 ${
+                      cardShape === 'vertical' ? 'justify-center' : ''
+                    }`}
+                  >
+                    {assignedActivities.slice(0, 4).map((act) => (
+                      <span
+                        key={act}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${activeModel.tagClass}`}
+                      >
+                        {act}
+                      </span>
+                    ))}
+                  </div>
                 </div>
 
                 <div
+                  ref={qrWrapperRef}
                   className={`shrink-0 rounded-2xl bg-white p-2 shadow-md ${
                     cardShape === 'vertical' ? 'mt-4' : ''
                   }`}
@@ -574,93 +700,112 @@ export default function KanariBadgeGenerator({ user, token }) {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-3 text-[11px]">
-                <span className="font-mono font-bold tracking-wider text-[#F2B632]">
-                  ID : {effectiveId}
+                <span className={`font-mono font-bold tracking-wider ${activeModel.accentText}`}>
+                  ID : {kanariId}
                 </span>
-                <span className="inline-flex items-center gap-1 text-blue-100">
-                  <MapPin size={12} className="text-[#F2B632]" />
-                  {zoneIntervention || 'Niamey'}
+                <span className="inline-flex items-center gap-1 text-slate-200">
+                  <MapPin size={12} className={activeModel.accentText} />
+                  {zoneIntervention}
                 </span>
                 <span className="inline-flex items-center gap-1 font-bold text-emerald-300">
                   <ShieldCheck size={13} />
-                  Vérifiable en ligne
+                  Registre Officiel
                 </span>
               </div>
             </div>
           ) : (
-            /* VERSO */
             <div
-              className={`${shapeClasses} flex flex-col justify-between overflow-hidden rounded-3xl border-2 ${activeTheme.borderTone} bg-[#061A3A] p-6 text-white shadow-xl`}
+              className={`${shapeClasses} flex flex-col justify-between overflow-hidden rounded-3xl border-2 bg-[#061A3A] p-6 text-white shadow-xl ${activeModel.surfaceClass}`}
             >
               <div>
                 <div className="flex items-center justify-between border-b border-white/15 pb-3">
-                  <span className="text-xs font-black uppercase tracking-wider text-[#F2B632]">
-                    Verso Officiel • Informations Professionnelles
+                  <span
+                    className={`text-xs font-black uppercase tracking-wider ${activeModel.accentText}`}
+                  >
+                    Verso Officiel • {activeModel.name}
                   </span>
                   <span className="font-mono text-xs text-slate-300">
-                    {effectiveId}
+                    {kanariId}
                   </span>
                 </div>
 
                 <div className="mt-4 space-y-3 text-xs">
                   <div className="flex items-start gap-2.5">
-                    <Briefcase size={15} className="mt-0.5 shrink-0 text-[#F2B632]" />
+                    <Briefcase
+                      size={15}
+                      className={`mt-0.5 shrink-0 ${activeModel.accentText}`}
+                    />
                     <div>
-                      <span className="font-bold text-slate-300">Métier principal : </span>
+                      <span className="font-bold text-slate-300">
+                        Service / Fonction attribué :{' '}
+                      </span>
                       <span className="font-extrabold text-white">
-                        {metier || activeTheme.sectorLabel}
+                        {assignedService}
                       </span>
                     </div>
                   </div>
 
                   <div className="flex items-start gap-2.5">
-                    <Layers size={15} className="mt-0.5 shrink-0 text-[#F2B632]" />
+                    <Layers
+                      size={15}
+                      className={`mt-0.5 shrink-0 ${activeModel.accentText}`}
+                    />
                     <div>
-                      <span className="font-bold text-slate-300">Activités exercées : </span>
+                      <span className="font-bold text-slate-300">
+                        Activités enregistrées :{' '}
+                      </span>
                       <span className="text-white">
-                        {activities.length > 0
-                          ? activities.join(' • ')
-                          : activeTheme.sectorLabel}
+                        {assignedActivities.join(' • ')}
                       </span>
                     </div>
                   </div>
 
                   <div className="flex items-start gap-2.5">
-                    <MapPin size={15} className="mt-0.5 shrink-0 text-[#F2B632]" />
+                    <MapPin
+                      size={15}
+                      className={`mt-0.5 shrink-0 ${activeModel.accentText}`}
+                    />
                     <div>
-                      <span className="font-bold text-slate-300">Zone d&apos;activité : </span>
-                      <span className="text-white">{zoneIntervention || 'Niamey'}</span>
+                      <span className="font-bold text-slate-300">
+                        Zone :{' '}
+                      </span>
+                      <span className="text-white">{zoneIntervention}</span>
                     </div>
                   </div>
                 </div>
               </div>
 
               <div className="mt-4 rounded-xl border border-white/10 bg-white/5 p-3 text-[11px] leading-relaxed text-slate-200">
-                Ce badge identifie le titulaire au sein de <strong>Kanari Service</strong>.
-                Seule la vérification via le QR code ou l&apos;identifiant officiel fait foi.
-                <div className="mt-1.5 flex items-center justify-between text-[10px] text-[#F2B632]">
-                  <Link to={`/badge/${encodeURIComponent(effectiveId)}`} className="underline">
-                    Ouvrir la fiche de vérification
+                Catégorie et service attribués par l&apos;administration{' '}
+                <strong>Kanari Service</strong>. Impression directe utilisateur
+                désactivée.
+                <div className="mt-1.5 flex items-center justify-between text-[10px]">
+                  <Link
+                    to={`/badge/${encodeURIComponent(kanariId)}`}
+                    className={`underline ${activeModel.accentText}`}
+                  >
+                    Vérifier le badge en ligne
                   </Link>
-                  <span>Consultation numérique</span>
+                  <span className="text-slate-300">Format numérique PNG</span>
                 </div>
               </div>
             </div>
           )}
-
-          <p className="text-center text-xs text-slate-500">
-            L&apos;impression directe par l&apos;utilisateur est désactivée : utilisez la version numérique ou la demande exceptionnelle ci-contre.
-          </p>
         </div>
 
-        {/* Colonne Mise à jour du profil badge */}
+        {/* Formulaire / Consultation contrôlée par l'administration */}
         <form
-          onSubmit={handleSubmitBadgeDossier}
+          onSubmit={handleSubmitRequest}
           className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-6"
         >
-          <h3 className="text-base font-black text-[#061A3A]">
-            Personnaliser &amp; Enregistrer les Informations du Badge
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-black text-[#061A3A]">
+              Attribution Officielle Kanari
+            </h3>
+            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">
+              <Lock size={12} /> Attribué par l&apos;admin
+            </span>
+          </div>
 
           {feedback && (
             <div
@@ -682,26 +827,25 @@ export default function KanariBadgeGenerator({ user, token }) {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">
-                Nom complet
+                Titulaire
               </label>
               <input
                 type="text"
                 value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                required
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-[#061A3A] outline-none focus:border-[#061A3A]"
+                readOnly
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-700"
               />
             </div>
 
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">
-                Intitulé de fonction / rôle
+                Rôle attribué
               </label>
               <input
                 type="text"
-                value={badgeRole}
-                onChange={(e) => setBadgeRole(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-[#061A3A] outline-none focus:border-[#061A3A]"
+                value={assignedRole}
+                readOnly
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-700"
               />
             </div>
           </div>
@@ -709,92 +853,13 @@ export default function KanariBadgeGenerator({ user, token }) {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">
-                Métier principal
+                Catégorie / Service officiel
               </label>
               <input
                 type="text"
-                value={metier}
-                onChange={(e) => setMetier(e.target.value)}
-                placeholder="Ex. Électricien, Commerçant, Membre..."
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-[#061A3A] outline-none focus:border-[#061A3A]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                Ville / Zone d&apos;intervention
-              </label>
-              <input
-                type="text"
-                value={zoneIntervention}
-                onChange={(e) => setZoneIntervention(e.target.value)}
-                placeholder="Niamey"
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-[#061A3A] outline-none focus:border-[#061A3A]"
-              />
-            </div>
-          </div>
-
-          {/* Activités multiples */}
-          <div>
-            <label className="mb-1 block text-xs font-bold text-slate-700">
-              Activités / Spécialités (plusieurs possibles)
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={activityInput}
-                onChange={(e) => setActivityInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddActivity();
-                  }
-                }}
-                placeholder="Ajouter une activité (ex. Plomberie, Vente)..."
-                className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-[#061A3A] outline-none focus:border-[#061A3A]"
-              />
-              <button
-                type="button"
-                onClick={handleAddActivity}
-                className="inline-flex items-center gap-1 rounded-xl bg-[#061A3A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#123D72]"
-              >
-                <Plus size={15} /> Ajouter
-              </button>
-            </div>
-
-            {activities.length > 0 && (
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
-                {activities.map((act) => (
-                  <span
-                    key={act}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-[#061A3A]"
-                  >
-                    {act}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveActivity(act)}
-                      aria-label={`Retirer ${act}`}
-                      className="text-slate-500 hover:text-rose-600"
-                    >
-                      <X size={13} />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-bold text-slate-700">
-                Code promo / référence
-              </label>
-              <input
-                type="text"
-                value={promoCode}
-                onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-                required
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm text-[#061A3A] outline-none focus:border-[#061A3A]"
+                value={assignedService}
+                readOnly
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-700"
               />
             </div>
 
@@ -804,14 +869,42 @@ export default function KanariBadgeGenerator({ user, token }) {
               </label>
               <input
                 type="text"
-                value={effectiveId}
+                value={kanariId}
                 readOnly
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm font-bold text-slate-600"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-sm font-bold text-slate-700"
               />
             </div>
           </div>
 
-          {/* Demande exceptionnelle hors pays */}
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">
+              Activités enregistrées
+            </label>
+            <div className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              {assignedActivities.map((act) => (
+                <span
+                  key={act}
+                  className="rounded-lg bg-white px-2.5 py-1 text-xs font-bold text-[#061A3A] ring-1 ring-slate-200"
+                >
+                  {act}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">
+              Code de référence / parrainage
+            </label>
+            <input
+              type="text"
+              value={promoCode}
+              onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+              required
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm text-[#061A3A] outline-none focus:border-[#061A3A]"
+            />
+          </div>
+
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
             <label className="flex cursor-pointer items-center gap-2.5 text-xs font-bold text-[#061A3A]">
               <input
@@ -847,14 +940,10 @@ export default function KanariBadgeGenerator({ user, token }) {
             {submitting ? (
               <>
                 <Loader2 size={18} className="animate-spin" />
-                <span>Enregistrement en cours...</span>
+                <span>Transmission en cours...</span>
               </>
             ) : (
-              <span>
-                {requestSent
-                  ? 'Mettre à jour mon Badge Kanari'
-                  : 'Enregistrer mon Badge Professionnel'}
-              </span>
+              <span>Enregistrer / Transmettre ma Demande</span>
             )}
           </button>
         </form>
