@@ -1,4 +1,4 @@
-const express = require('express');
+﻿const express = require('express');
 const router = express.Router();
 const { Produit, Fournisseur, Service, User } = require('../models');
 const { protect, authorize } = require('../middleware/auth');
@@ -45,28 +45,45 @@ const quantiteValide = (q) => Math.min(Math.max(Math.floor(Number(q) || 0), 0), 
 const uploadBufferToFirebase = async (file, folder = 'produits') => {
     try {
         const admin = require('../config/firebase-admin');
-        const bucket = admin.storage().bucket();
-
         const ext = file.originalname ? file.originalname.split('.').pop() : 'jpg';
         const randomStr = Math.random().toString(36).substring(2, 8);
         const filename = `${folder}/${Date.now()}-${randomStr}.${ext}`;
-        const fileRef = bucket.file(filename);
-        await fileRef.save(file.buffer, {
-            metadata: { contentType: file.mimetype },
-            public: true
-        });
 
-        // Récupération de l'URL publique permanente
-        return `https://storage.googleapis.com/${bucket.name}/${filename}`;
+        const primaryBucket = admin.storage().bucket();
+        const candidateNames = [primaryBucket.name];
+        if (primaryBucket.name.endsWith('.appspot.com')) {
+            candidateNames.push(primaryBucket.name.replace(/\.appspot\.com$/, '.firebasestorage.app'));
+        } else if (primaryBucket.name.endsWith('.firebasestorage.app')) {
+            candidateNames.push(primaryBucket.name.replace(/\.firebasestorage\.app$/, '.appspot.com'));
+        }
+
+        let uploadedBucketName = primaryBucket.name;
+        let lastErr = null;
+        for (const bName of [...new Set(candidateNames)]) {
+            try {
+                const b = bName === primaryBucket.name ? primaryBucket : admin.storage().bucket(bName);
+                const fileRef = b.file(filename);
+                await fileRef.save(file.buffer, {
+                    metadata: { contentType: file.mimetype },
+                    public: true
+                });
+                uploadedBucketName = b.name;
+                lastErr = null;
+                break;
+            } catch (err) {
+                lastErr = err;
+                const isNotFound = err?.code === 404 || err?.status === 404 || /does not exist/i.test(err?.message || '');
+                if (!isNotFound) break;
+            }
+        }
+        if (lastErr) throw lastErr;
+
+        return `https://storage.googleapis.com/${uploadedBucketName}/${filename}`;
     } catch (error) {
-        console.error('❌ Erreur upload Firebase Storage :', error);
-        throw new Error('Échec de l\'enregistrement de l\'image sur Firebase.');
+        console.error('Erreur upload Firebase Storage :', error);
+        throw new Error("Échec de l'enregistrement de l'image sur Firebase.");
     }
 };
-
-const envoyerPhotos = (fichiers) => Promise.all(fichiers.map((f) => uploadBufferToFirebase(f, 'kanari-produits')));
-
-// ── GET /api/produits — public avec filtres
 router.get('/', async (req, res) => {
     try {
         const { categorie, fournisseurId, serviceId, actif, search } = req.query;
