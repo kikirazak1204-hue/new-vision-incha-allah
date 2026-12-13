@@ -120,6 +120,38 @@ exports.getAll = async (req, res) => {
     }
 };
 
+// 🔍 Récupérer les commandes contenant les produits du fournisseur connecté
+exports.getByFournisseur = async (req, res) => {
+    try {
+        const fournisseur = await Fournisseur.findOne({ where: { userId: req.user.id } });
+        if (!fournisseur) {
+            return res.status(404).json({ success: false, message: 'Profil fournisseur introuvable.' });
+        }
+
+        const commandes = await Commande.findAll({
+            include: [{
+                model: CommandeProduit,
+                as: 'itemsCommande',
+                required: true,
+                include: [{
+                    model: Produit,
+                    as: 'produitCommandeProduit',
+                    required: true,
+                    where: { fournisseurId: fournisseur.id },
+                    include: [{ model: Fournisseur, as: 'fournisseur', attributes: ['id', 'nomEntreprise', 'telephone'] }]
+                }]
+            }],
+            order: [['createdAt', 'DESC']],
+            distinct: true
+        });
+
+        res.json({ success: true, data: commandes });
+    } catch (error) {
+        console.error('Erreur getByFournisseur :', error);
+        res.status(500).json({ success: false, message: error.message });
+    }
+};
+
 // 🔍 Récupérer une commande par ID
 exports.getById = async (req, res) => {
     try {
@@ -132,7 +164,7 @@ exports.getById = async (req, res) => {
                     as: 'produitCommandeProduit',
                     include: [{ model: Fournisseur, as: 'fournisseur', attributes: ['id', 'nomEntreprise', 'telephone'] }]
                 }]
-             }]
+            }]
         });
         if (!commande) return res.status(404).json({ success: false, message: 'Commande non trouvée' });
         res.json({ success: true, data: commande });
