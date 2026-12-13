@@ -84,6 +84,13 @@ const uploadBufferToFirebase = async (file, folder = 'produits') => {
         throw new Error("Échec de l'enregistrement de l'image sur Firebase.");
     }
 };
+
+// Uploader toutes les photos reçues vers Firebase Storage
+const envoyerPhotos = async (fichiers) => {
+    if (!fichiers || !fichiers.length) return [];
+    return Promise.all(fichiers.map((file) => uploadBufferToFirebase(file, 'produits')));
+};
+
 router.get('/', async (req, res) => {
     try {
         const { categorie, fournisseurId, serviceId, actif, search } = req.query;
