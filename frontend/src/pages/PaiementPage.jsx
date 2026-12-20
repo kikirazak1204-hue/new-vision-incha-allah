@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo } from 'react';
+﻿import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { MOYENS_PAIEMENT } from '../config/moyensPaiement';
@@ -19,11 +19,22 @@ const lireToken = () =>
     sessionStorage.getItem('token') ||
     '';
 
+const lireUser = () => {
+    try {
+        return JSON.parse(localStorage.getItem('user') || '{}');
+    } catch {
+        return {};
+    }
+};
+
 function OptionCard({ actif, onClick, icone, titre, texte, pleine, couleur }) {
     return (
-        <div
+        <button
+            type="button"
             onClick={onClick}
-            className={`p-6 rounded-2xl border cursor-pointer transition-all flex items-start gap-4 ${pleine ? 'sm:col-span-2' : ''} ${
+            className={`w-full text-left p-6 rounded-2xl border cursor-pointer transition-all flex items-start gap-4 ${
+                pleine ? 'sm:col-span-2' : ''
+            } ${
                 actif
                     ? 'bg-gradient-to-r from-indigo-600/20 to-blue-600/10 border-indigo-500 ring-1 ring-indigo-500 shadow-xl shadow-indigo-950/60'
                     : 'bg-[#0d131f] border-slate-800/80 hover:border-slate-700 hover:bg-[#121a29]'
@@ -36,8 +47,48 @@ function OptionCard({ actif, onClick, icone, titre, texte, pleine, couleur }) {
                 <h3 className="font-bold text-white text-base tracking-tight">{titre}</h3>
                 <p className="text-xs text-slate-400 mt-1 leading-relaxed">{texte}</p>
             </div>
-        </div>
+        </button>
     );
+}
+
+function extraireCible(state, search) {
+    const st = state || {};
+    const params = new URLSearchParams(search);
+
+    const cmdId =
+        params.get('commandeId') ||
+        st.commandeId ||
+        st.commande?.id ||
+        st.reservation?.commandeId ||
+        null;
+    const resId = params.get('reservationId') || st.reservationId || null;
+    const depotSt = Math.round(Number(st.depot)) || null;
+
+    let payload = depotSt
+        ? { depot: depotSt }
+        : st.reservation || st.commande || (cmdId || resId ? {} : null);
+
+    if (!payload) {
+        try {
+            payload = JSON.parse(localStorage.getItem('reservationPayload') || 'null');
+        } catch {
+            payload = null;
+        }
+    }
+    if (!payload) return null;
+
+    const complet = { ...payload };
+    if (depotSt) {
+        complet.depot = depotSt;
+        delete complet.commandeId;
+        delete complet.reservationId;
+    } else if (cmdId) {
+        complet.commandeId = cmdId;
+        delete complet.reservationId;
+    } else if (resId) {
+        complet.reservationId = resId;
+    }
+    return complet;
 }
 
 export default function PaiementPage() {
@@ -52,87 +103,58 @@ export default function PaiementPage() {
     const [copieOk, setCopieOk] = useState(false);
 
     const [du, setDu] = useState(null);
+    const [trancheId, setTrancheId] = useState(null);
     const [etat, setEtat] = useState('chargement');
     const [etatMsg, setEtatMsg] = useState('');
 
     const [reservation, setReservation] = useState(null);
     const [isProcessing, setIsProcessing] = useState(false);
     const [errorMsg, setErrorMsg] = useState('');
+    const [successMsg, setSuccessMsg] = useState('');
     const [portefeuille, setPortefeuille] = useState(null);
 
     const token = lireToken();
-    const authHeaders = useMemo(
-        () => (token ? { Authorization: `Bearer ${token}` } : {}),
+    const api = useMemo(
+        () =>
+            axios.create({
+                baseURL: API_BASE_URL,
+                headers: token ? { Authorization: `Bearer ${token}` } : {}
+            }),
         [token]
     );
 
     useEffect(() => {
-        const st = location.state || {};
-        const params = new URLSearchParams(location.search);
-        const cmdId =
-            params.get('commandeId') ||
-            st.commandeId ||
-            st.commande?.id ||
-            st.reservation?.commandeId ||
-            null;
-        const resId =
-            params.get('reservationId') ||
-            st.reservationId ||
-            null;
-        const depotSt = Math.round(Number(st.depot)) || null;
-
-        let payload = depotSt
-            ? { depot: depotSt }
-            : (st.reservation || st.commande || ((cmdId || resId) ? {} : null));
-
-        if (!payload) {
-            try {
-                payload = JSON.parse(localStorage.getItem('reservationPayload') || 'null');
-            } catch (e) {
-                payload = null;
-            }
-        }
-
-        if (payload) {
-            const complet = { ...payload };
-            if (depotSt) {
-                complet.depot = depotSt;
-                delete complet.commandeId;
-                delete complet.reservationId;
-            } else if (cmdId) {
-                complet.commandeId = cmdId;
-                delete complet.reservationId;
-            } else if (resId) {
-                complet.reservationId = resId;
-            }
-            setReservation(complet);
-            localStorage.setItem('reservationPayload', JSON.stringify(complet));
-            if (complet.reservationDetails?.nom) setNomPayer(complet.reservationDetails.nom);
-            if (complet.reservationDetails?.telephone) setTelephone(complet.reservationDetails.telephone);
-        } else {
+        const complet = extraireCible(location.state, location.search);
+        if (!complet) {
             setEtat('erreur');
             setEtatMsg("Aucun dossier à payer n'a été transmis. Retournez à votre panier et réessayez.");
+            return;
         }
+        setReservation(complet);
+        localStorage.setItem('reservationPayload', JSON.stringify(complet));
+        if (complet.reservationDetails?.nom) setNomPayer(complet.reservationDetails.nom);
+        if (complet.reservationDetails?.telephone) setTelephone(complet.reservationDetails.telephone);
     }, [location.state, location.search]);
 
-    const cleanDepot = useMemo(() => {
-        const val = Math.round(Number(reservation?.depot));
-        return val > 0 ? val : null;
+    const cible = useMemo(() => {
+        const depot = Math.round(Number(reservation?.depot));
+        if (depot > 0) return { type: 'depot', depot, params: { depot }, body: { depot } };
+
+        const rawCmd = reservation?.commandeId;
+        if (rawCmd !== undefined && rawCmd !== null && String(rawCmd).trim() !== '') {
+            return { type: 'commande', commandeId: rawCmd, params: { commandeId: rawCmd }, body: { commandeId: rawCmd } };
+        }
+
+        const rawRes = reservation?.reservationId ?? reservation?.id;
+        if (rawRes !== undefined && rawRes !== null && String(rawRes).trim() !== '') {
+            return { type: 'reservation', reservationId: rawRes, params: { reservationId: rawRes }, body: { reservationId: rawRes } };
+        }
+        return null;
     }, [reservation]);
 
-    const cleanCommandeId = useMemo(() => {
-        if (cleanDepot) return null;
-        const raw = reservation?.commandeId;
-        if (raw === undefined || raw === null || String(raw).trim() === '') return null;
-        return raw;
-    }, [reservation, cleanDepot]);
-
-    const cleanReservationId = useMemo(() => {
-        if (cleanDepot || cleanCommandeId) return null;
-        const raw = reservation?.reservationId ?? reservation?.id;
-        if (raw === undefined || raw === null || String(raw).trim() === '') return null;
-        return raw;
-    }, [reservation, cleanDepot, cleanCommandeId]);
+    const cleanDepot = cible?.type === 'depot' ? cible.depot : null;
+    const cleanCommandeId = cible?.type === 'commande' ? cible.commandeId : null;
+    const cleanReservationId = cible?.type === 'reservation' ? cible.reservationId : null;
 
     useEffect(() => {
         if (!reservation) return;
@@ -141,7 +163,7 @@ export default function PaiementPage() {
             setEtatMsg('Connectez-vous pour effectuer un paiement.');
             return;
         }
-        if (!cleanCommandeId && !cleanReservationId && !cleanDepot) {
+        if (!cible) {
             setEtat('erreur');
             setEtatMsg('Dossier introuvable.');
             return;
@@ -152,53 +174,52 @@ export default function PaiementPage() {
             setEtat('chargement');
             setErrorMsg('');
             try {
-                const params = cleanDepot
-                    ? { depot: cleanDepot }
-                    : cleanCommandeId
-                        ? { commandeId: cleanCommandeId }
-                        : { reservationId: cleanReservationId };
-
-                const { data } = await axios.get(`${API_BASE_URL}/api/paiements/a-payer`, {
-                    params,
-                    headers: authHeaders
-                });
+                const { data } = await api.get('/api/paiements/a-payer', { params: cible.params });
                 if (annule) return;
-                setDu(data.data);
+                const dossier = data?.data || null;
+                setDu(dossier);
+
+                const tranches = dossier?.tranches || dossier?.echeances || [];
+                const prochaine = tranches.find(
+                    (t) => !['payee', 'valide', 'payée'].includes(String(t.statut || '').toLowerCase())
+                );
+                setTrancheId(prochaine?.id ?? null);
                 setEtat('payer');
+
                 if (!cleanDepot) {
-                    axios.get(`${API_BASE_URL}/api/soldes/portefeuille`, { headers: authHeaders })
-                        .then((r) => { if (!annule) setPortefeuille(r.data.data); })
+                    api.get('/api/soldes/portefeuille')
+                        .then((r) => { if (!annule) setPortefeuille(r.data?.data ?? null); })
                         .catch(() => { if (!annule) setPortefeuille(null); });
                 }
             } catch (err) {
                 if (annule) return;
                 const code = err.response?.data?.code;
-                const msg = err.response?.data?.message || 'Impossible de charger le montant à payer.';
-                setEtatMsg(msg);
-                if (code === 'BON_NON_VALIDE') { setMode('mobile_money'); setEtat('choix_mode'); }
-                else if (code === 'REGLEMENT_DIRECT') setEtat('direct');
+                setEtatMsg(err.response?.data?.message || 'Impossible de charger le montant à payer.');
+                if (code === 'BON_NON_VALIDE') {
+                    setMode('mobile_money');
+                    setEtat('choix_mode');
+                } else if (code === 'REGLEMENT_DIRECT') setEtat('direct');
                 else if (code === 'DEJA_REGLE') setEtat('deja');
                 else if (code === 'EN_ATTENTE') setEtat('attente');
                 else setEtat('erreur');
             }
         })();
         return () => { annule = true; };
-    }, [reservation, token, cleanDepot, cleanCommandeId, cleanReservationId, authHeaders]);
+    }, [reservation, token, cible, cleanDepot, api]);
 
-    const terminer = () => {
+    const terminer = useCallback(() => {
         localStorage.removeItem('selectedServices');
         localStorage.removeItem('reservationPayload');
-        let role = '';
-        try { role = JSON.parse(localStorage.getItem('user') || '{}').role || ''; } catch (e) { /* ignore */ }
+        const { role } = lireUser();
         navigate(role === 'fournisseur' ? '/dashboard-fournisseur' : '/dashboard-client');
-    };
+    }, [navigate]);
 
     const copierNumeroOfficiel = async () => {
         try {
             await navigator.clipboard.writeText(NUMERO_KANARI_OFFICIEL);
             setCopieOk(true);
             setTimeout(() => setCopieOk(false), 2500);
-        } catch (e) {
+        } catch {
             setCopieOk(false);
         }
     };
@@ -211,17 +232,16 @@ export default function PaiementPage() {
         setErrorMsg('');
         setIsProcessing(true);
         try {
-            await axios.post(
-                `${API_BASE_URL}/api/paiements/mode-reservation`,
-                { reservationId: cleanReservationId, modePaiement: mode },
-                { headers: authHeaders }
-            );
-            alert(
+            await api.post('/api/paiements/mode-reservation', {
+                reservationId: cleanReservationId,
+                modePaiement: mode
+            });
+            setSuccessMsg(
                 mode === 'direct_prestataire'
                     ? 'Noté : vous réglerez directement le prestataire à la fin de l’intervention.'
                     : 'Noté : vous pourrez payer en ligne dès que le bon d’intervention sera validé.'
             );
-            terminer();
+            setTimeout(terminer, 1100);
         } catch (err) {
             setErrorMsg(err.response?.data?.message || err.message || "Impossible d'enregistrer le mode de règlement.");
         } finally {
@@ -230,22 +250,19 @@ export default function PaiementPage() {
     };
 
     const payerAvecPortefeuille = async () => {
+        if (!cible || cleanDepot) return;
         setErrorMsg('');
         setIsProcessing(true);
         try {
-            const payload = cleanCommandeId
-                ? { commandeId: cleanCommandeId }
-                : { reservationId: cleanReservationId };
-            const response = await axios.post(
-                `${API_BASE_URL}/api/paiements/payer-portefeuille`,
-                payload,
-                { headers: authHeaders }
-            );
-            if (response.data?.success) {
-                alert('Paiement effectué avec votre portefeuille.');
-                terminer();
+            const { data } = await api.post('/api/paiements/payer-portefeuille', {
+                ...cible.body,
+                ...(trancheId ? { trancheId } : {})
+            });
+            if (data?.success) {
+                setSuccessMsg('Paiement effectué avec votre portefeuille.');
+                setTimeout(terminer, 1100);
             } else {
-                setErrorMsg(response.data?.message || 'Le paiement avec le portefeuille a échoué.');
+                setErrorMsg(data?.message || 'Le paiement avec le portefeuille a échoué.');
             }
         } catch (err) {
             setErrorMsg(err.response?.data?.message || err.message || 'Le paiement avec le portefeuille a échoué.');
@@ -256,36 +273,17 @@ export default function PaiementPage() {
 
     const payer = async () => {
         setErrorMsg('');
-        if (!token) {
-            setErrorMsg('Session expirée. Veuillez vous reconnecter.');
-            return;
-        }
-        if (!cleanCommandeId && !cleanReservationId && !cleanDepot) {
-            setErrorMsg('Aucun identifiant valide (commande, réservation ou dépôt) trouvé pour cet envoi.');
-            return;
-        }
-        if (!telephone.trim()) {
-            setErrorMsg('Veuillez saisir votre numéro de téléphone utilisé pour le paiement.');
-            return;
-        }
-        if (!referenceTx.trim()) {
-            setErrorMsg('Veuillez saisir la référence reçue par SMS ou sur le reçu.');
-            return;
-        }
+        if (!token) return setErrorMsg('Session expirée. Veuillez vous reconnecter.');
+        if (!cible) return setErrorMsg('Aucun identifiant valide (commande, réservation ou dépôt) trouvé pour cet envoi.');
+        if (!telephone.trim()) return setErrorMsg('Veuillez saisir votre numéro de téléphone utilisé pour le paiement.');
+        if (!referenceTx.trim()) return setErrorMsg('Veuillez saisir la référence reçue par SMS ou sur le reçu.');
 
         setIsProcessing(true);
         try {
-            let user = {};
-            try { user = JSON.parse(localStorage.getItem('user') || '{}'); } catch (e) { user = {}; }
-
-            const targetField = cleanDepot
-                ? { depot: cleanDepot }
-                : cleanCommandeId
-                    ? { commandeId: cleanCommandeId }
-                    : { reservationId: cleanReservationId };
-
+            const user = lireUser();
             const payload = {
-                ...targetField,
+                ...cible.body,
+                ...(trancheId ? { trancheId } : {}),
                 telephone: telephone.trim(),
                 nom: (nomPayer || user.nom || 'Client').trim(),
                 modePaiement: moyenId || 'mobile_money',
@@ -293,21 +291,16 @@ export default function PaiementPage() {
                 messageClient: reservation?.reservationDetails?.notes || `Paiement via ${NUMERO_KANARI_OFFICIEL}`
             };
 
-            const response = await axios.post(
-                `${API_BASE_URL}/api/paiements/mobile-money`,
-                payload,
-                { headers: authHeaders }
-            );
-
-            if (response.data?.success) {
-                alert(
+            const { data } = await api.post('/api/paiements/mobile-money', payload);
+            if (data?.success) {
+                setSuccessMsg(
                     cleanDepot
                         ? 'Dépôt enregistré ! Il sera ajouté à votre portefeuille après vérification par Kanari.'
                         : 'Paiement enregistré avec succès ! En attente de validation.'
                 );
-                terminer();
+                setTimeout(terminer, 1200);
             } else {
-                setErrorMsg(response.data?.message || 'Une erreur est survenue lors de l’envoi du paiement.');
+                setErrorMsg(data?.message || 'Une erreur est survenue lors de l’envoi du paiement.');
             }
         } catch (err) {
             const serverMsg = err.response?.data?.message;
@@ -332,7 +325,14 @@ export default function PaiementPage() {
         );
     }
 
-    const totalAffichage = du ? formatFCFA(du.montant) : '—';
+    const tranches = du?.tranches || du?.echeances || [];
+    const trancheActive = tranches.find((t) => t.id === trancheId) || null;
+    const montantCible = trancheActive?.montant ?? du?.montant;
+    const totalAffichage = montantCible !== undefined && montantCible !== null ? formatFCFA(montantCible) : '—';
+    const portefeuilleSuffisant = Boolean(
+        !cleanDepot && portefeuille && montantCible !== undefined && Number(portefeuille.disponible) >= Number(montantCible)
+    );
+
     const services = reservation?.services || [];
     const reservationDetails = reservation?.reservationDetails || {};
 
@@ -341,6 +341,7 @@ export default function PaiementPage() {
             <div className="max-w-5xl mx-auto">
                 <div className="mb-8">
                     <button
+                        type="button"
                         onClick={() => navigate(-1)}
                         className="text-xs font-bold text-slate-400 hover:text-white transition mb-3 inline-block"
                     >
@@ -356,6 +357,12 @@ export default function PaiementPage() {
                     </p>
                 </div>
 
+                {successMsg && (
+                    <div className="mb-6 rounded-2xl border border-emerald-500/40 bg-emerald-950/50 px-5 py-4 text-sm font-semibold text-emerald-200">
+                        {successMsg}
+                    </div>
+                )}
+
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                     <div className="lg:col-span-2 bg-[#0f1523] border border-slate-800/80 p-6 md:p-8 rounded-3xl shadow-xl">
                         {['deja', 'attente', 'direct', 'erreur'].includes(etat) ? (
@@ -367,6 +374,7 @@ export default function PaiementPage() {
                                     {etat === 'erreur' && (etatMsg || 'Une erreur est survenue.')}
                                 </p>
                                 <button
+                                    type="button"
                                     onClick={terminer}
                                     className="px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black transition"
                                 >
@@ -403,6 +411,7 @@ export default function PaiementPage() {
                                     </div>
                                 )}
                                 <button
+                                    type="button"
                                     onClick={enregistrerChoix}
                                     disabled={isProcessing}
                                     className="w-full mt-8 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white py-4 rounded-2xl font-black text-base transition-all disabled:opacity-50"
@@ -412,7 +421,41 @@ export default function PaiementPage() {
                             </div>
                         ) : (
                             <>
-                                {!cleanDepot && portefeuille && du && Number(portefeuille.disponible) >= Number(du.montant) && (
+                                {tranches.length > 0 && (
+                                    <div className="mb-6 rounded-2xl border border-indigo-500/30 bg-indigo-950/30 p-4">
+                                        <p className="text-xs font-bold uppercase tracking-wider text-indigo-300 mb-3">
+                                            Paiement par tranche
+                                        </p>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                            {tranches.map((tr, idx) => {
+                                                const payee = ['payee', 'valide', 'payée'].includes(String(tr.statut || '').toLowerCase());
+                                                const active = tr.id === trancheId;
+                                                return (
+                                                    <button
+                                                        key={tr.id ?? idx}
+                                                        type="button"
+                                                        disabled={payee}
+                                                        onClick={() => setTrancheId(tr.id)}
+                                                        className={`p-3 rounded-xl border text-left transition ${
+                                                            payee
+                                                                ? 'border-emerald-500/30 bg-emerald-950/20 text-emerald-300 opacity-75 cursor-not-allowed'
+                                                                : active
+                                                                    ? 'border-indigo-400 bg-indigo-600/25 text-white'
+                                                                    : 'border-slate-700 bg-[#070b12] text-slate-300 hover:border-slate-500'
+                                                        }`}
+                                                    >
+                                                        <div className="flex items-center justify-between text-xs font-bold">
+                                                            <span>{tr.label || `Tranche ${idx + 1}`}</span>
+                                                            <span>{payee ? 'Payée' : formatFCFA(tr.montant)}</span>
+                                                        </div>
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {portefeuilleSuffisant && (
                                     <div className="mb-6 p-4 rounded-2xl bg-indigo-950/50 border border-indigo-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                                         <div>
                                             <p className="text-xs font-bold text-indigo-300 uppercase tracking-wider mb-1">
@@ -427,6 +470,7 @@ export default function PaiementPage() {
                                             </p>
                                         </div>
                                         <button
+                                            type="button"
                                             onClick={payerAvecPortefeuille}
                                             disabled={isProcessing}
                                             className="px-5 py-3 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-md transition"
@@ -529,6 +573,7 @@ export default function PaiementPage() {
                                 )}
 
                                 <button
+                                    type="button"
                                     onClick={payer}
                                     disabled={isProcessing}
                                     className="w-full mt-6 bg-gradient-to-r from-indigo-600 via-blue-600 to-indigo-700 hover:from-indigo-500 hover:to-blue-500 text-white py-4 rounded-2xl font-black text-base md:text-lg transition-all shadow-xl shadow-indigo-950/80 disabled:opacity-50 active:scale-95 flex items-center justify-center gap-2"
