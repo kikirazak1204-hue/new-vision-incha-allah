@@ -1,82 +1,114 @@
-const { Commande, CommandeProduit, Produit, Fournisseur, User } = require('../models');
+const { Op } = require('sequelize');
+const sequelize = require('../config/database');
+const { Commande, CommandeProduit, Produit, Fournisseur, Paiement } = require('../models');
 const { sendNotification } = require('../utils/notifications');
 
-// 📝 Créer une commande complète (Panier) avec notification des fournisseurs
+async function recalculerTotalCommande(commandeId, t) {
+    const commande = await Commande.findByPk(commandeId, { transaction: t, lock: t.LOCK.UPDATE });
+    if (!commande) return null;
+
+    const items = await CommandeProduit.findAll({
+        where: { commandeId },
+        include: [{ model: Produit, as: 'produitCommandeProduit', attributes: ['id', 'prix'], required: false }],
+        transaction: t
+    });
+
+    const sousTotalProduits = items.reduce((sum, item) => {
+        const prix = Number(item.prixUnitaire ?? item.produitCommandeProduit?.prix ?? 0);
+        return sum + Math.round(prix * Number(item.quantite || 0));
+    }, 0);
+
+    const frais = Math.round(Number(commande.fraisLivraison || 0));
+    const montantTotal = sousTotalProduits + frais;
+    await commande.update({ montantTotal }, { transaction: t });
+    return commande;
+}
+
+// Créer une commande complète (Panier) avec notification des fournisseurs
 exports.create = async (req, res) => {
+    const t = await sequelize.transaction();
     try {
         const { produits, fraisLivraison } = req.body;
 
         if (!Array.isArray(produits) || produits.length === 0) {
+            await t.rollback();
             return res.status(400).json({ success: false, message: 'Le panier est vide.' });
         }
 
-        let montantTotal = 0;
-        const itemsDetails = [];
+        let sousTotalGlobal = 0;
+        const itemsValides = [];
+        const fournisseursMap = {};
 
-        // 1. Validation des produits et calcul du total + regroupement par fournisseur
         for (const item of produits) {
+            const quantite = Number(item.quantite);
+            if (!item.produitId || !Number.isFinite(quantite) || quantite <= 0) {
+                await t.rollback();
+                return res.status(400).json({ success: false, message: 'Produit ou quantité invalide.' });
+            }
+
             const produit = await Produit.findByPk(item.produitId, {
-                include: [{ model: Fournisseur, as: 'fournisseur' }]
+                include: [{ model: Fournisseur, as: 'fournisseur' }],
+                transaction: t
             });
-            if (produit) {
-                const sousTotal = produit.prix * item.quantite;
-                montantTotal += sousTotal;
-                itemsDetails.push({
-                    produit,
-                    quantite: item.quantite,
-                    sousTotal,
-                    fournisseurId: produit.fournisseurId
-                });
+            if (!produit) {
+                await t.rollback();
+                return res.status(404).json({ success: false, message: `Produit #${item.produitId} introuvable.` });
+            }
+
+            const prixUnitaire = Math.round(Number(produit.prix || 0));
+            const sousTotal = prixUnitaire * quantite;
+            sousTotalGlobal += sousTotal;
+
+            itemsValides.push({
+                produit,
+                produitId: produit.id,
+                fournisseurId: produit.fournisseurId,
+                quantite,
+                prixUnitaire,
+                sousTotal
+            });
+
+            if (produit.fournisseurId) {
+                if (!fournisseursMap[produit.fournisseurId]) fournisseursMap[produit.fournisseurId] = [];
+                fournisseursMap[produit.fournisseurId].push({ produit, quantite, sousTotal });
             }
         }
 
-        montantTotal += (fraisLivraison || 0);
+        const frais = Math.max(0, Math.round(Number(fraisLivraison || 0)));
+        const montantTotal = sousTotalGlobal + frais;
 
-        // 2. Création de la commande globale
         const commande = await Commande.create({
             clientId: req.user.id,
-            fraisLivraison: fraisLivraison || 0,
+            fraisLivraison: frais,
             montantTotal,
-            statut: 'EN_ATTENTE'
-        });
+            statut: 'en_attente',
+            statutPaiement: 'en_attente'
+        }, { transaction: t });
 
-        // 3. Association des produits à la commande
-        for (const item of produits) {
+        for (const entry of itemsValides) {
             await CommandeProduit.create({
                 commandeId: commande.id,
-                produitId: item.produitId,
-                quantite: item.quantite
-            });
+                produitId: entry.produitId,
+                fournisseurId: entry.fournisseurId,
+                quantite: entry.quantite,
+                prixUnitaire: entry.prixUnitaire,
+                nomProduit: entry.produit.nom
+            }, { transaction: t });
         }
 
-        // 4. 🔔 Notification automatique des fournisseurs concernés
-        // Regrouper les articles par fournisseur pour envoyer une seule notification claire par fournisseur
-        const fournisseursMap = {};
-        for (const detail of itemsDetails) {
-            if (detail.fournisseurId) {
-                if (!fournisseursMap[detail.fournisseurId]) {
-                    fournisseursMap[detail.fournisseurId] = [];
-                }
-                fournisseursMap[detail.fournisseurId].push(detail);
-            }
-        }
+        await t.commit();
 
+        // Notifications hors transaction
         for (const [fournisseurId, articles] of Object.entries(fournisseursMap)) {
             try {
                 const fournisseur = await Fournisseur.findByPk(fournisseurId);
-                if (fournisseur && fournisseur.fcmToken) {
-                    const resumeArticles = articles
-                        .map(a => `- ${a.produit.nom} (x${a.quantite})`)
-                        .join('\n');
-
+                if (fournisseur?.fcmToken) {
+                    const resumeArticles = articles.map((a) => `- ${a.produit.nom} (x${a.quantite})`).join('\n');
                     await sendNotification({
                         token: fournisseur.fcmToken,
-                        title: '🛍️ Nouvelle Commande Reçue !',
+                        title: 'Nouvelle Commande Reçue',
                         body: `Commande #${commande.id}\n${resumeArticles}`,
-                        data: {
-                            type: 'COMMANDE',
-                            commandeId: String(commande.id)
-                        }
+                        data: { type: 'COMMANDE', commandeId: String(commande.id) }
                     });
                 }
             } catch (notifErr) {
@@ -84,22 +116,26 @@ exports.create = async (req, res) => {
             }
         }
 
-        res.status(201).json({
+        return res.status(201).json({
             success: true,
             commandeId: commande.id,
             montant_total: montantTotal,
             message: 'Commande validée et transmise aux fournisseurs avec succès.'
         });
-
     } catch (error) {
+        if (!t.finished) await t.rollback();
         console.error('Erreur create commande:', error);
-        res.status(500).json({ success: false, message: error.message });
+        return res.status(500).json({ success: false, message: error.message });
     }
 };
 
-// 🔍 Récupérer toutes les commandes
+// Récupérer les commandes (filtrées par rôle)
 exports.getAll = async (req, res) => {
     try {
+        if (req.user.role === 'fournisseur') {
+            return exports.getByFournisseur(req, res);
+        }
+
         const where = req.user.role === 'admin' ? {} : { clientId: req.user.id };
         const commandes = await Commande.findAll({
             where,
@@ -114,13 +150,13 @@ exports.getAll = async (req, res) => {
             }],
             order: [['createdAt', 'DESC']]
         });
-        res.json({ success: true, data: commandes });
+        return res.json({ success: true, data: commandes });
     } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
+        return res.status(500).json({ success: false, message: error.message });
     }
 };
 
-// 🔍 Récupérer les commandes contenant les produits du fournisseur connecté
+// Récupérer les commandes contenant les produits du fournisseur connecté
 exports.getByFournisseur = async (req, res) => {
     try {
         const fournisseur = await Fournisseur.findOne({ where: { userId: req.user.id } });
@@ -145,14 +181,19 @@ exports.getByFournisseur = async (req, res) => {
             distinct: true
         });
 
-        res.json({ success: true, data: commandes });
+        const data = commandes.map((c) => ({
+            ...c.toJSON(),
+            referenceCompteRecepteur: `CPT-FRN-${fournisseur.id}`
+        }));
+
+        return res.json({ success: true, data });
     } catch (error) {
         console.error('Erreur getByFournisseur :', error);
-        res.status(500).json({ success: false, message: error.message });
+        return res.status(500).json({ success: false, message: error.message });
     }
 };
 
-// 🔍 Récupérer une commande par ID
+// Récupérer une commande par ID (avec contrôle d'accès)
 exports.getById = async (req, res) => {
     try {
         const commande = await Commande.findByPk(req.params.id, {
@@ -167,19 +208,78 @@ exports.getById = async (req, res) => {
             }]
         });
         if (!commande) return res.status(404).json({ success: false, message: 'Commande non trouvée' });
-        res.json({ success: true, data: commande });
+
+        if (req.user.role !== 'admin' && commande.clientId !== req.user.id) {
+            const profil = await Fournisseur.findOne({ where: { userId: req.user.id }, attributes: ['id'] });
+            const concerneFournisseur = !!profil && (commande.itemsCommande || []).some(
+                (item) => (item.fournisseurId ?? item.produitCommandeProduit?.fournisseurId) === profil.id
+            );
+            if (!concerneFournisseur) {
+                return res.status(403).json({ success: false, message: 'Accès refusé.' });
+            }
+        }
+
+        return res.json({ success: true, data: commande });
     } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
+        return res.status(500).json({ success: false, message: error.message });
     }
 };
 
-// 📦 Ajouter un produit à une commande existante
+// Ajouter un produit à une commande existante (propriétaire + non payée + recalcul total)
 exports.ajouterProduitALaCommande = async (req, res) => {
+    const t = await sequelize.transaction();
     try {
         const { commandeId, produitId, quantite } = req.body;
-        const item = await CommandeProduit.create({ commandeId, produitId, quantite });
-        res.status(201).json({ success: true, data: item });
+        const qte = Number(quantite);
+        if (!commandeId || !produitId || !Number.isFinite(qte) || qte <= 0) {
+            await t.rollback();
+            return res.status(400).json({ success: false, message: 'Paramètres invalides.' });
+        }
+
+        const commande = await Commande.findByPk(commandeId, { transaction: t, lock: t.LOCK.UPDATE });
+        if (!commande) {
+            await t.rollback();
+            return res.status(404).json({ success: false, message: 'Commande introuvable.' });
+        }
+        if (req.user.role !== 'admin' && commande.clientId !== req.user.id) {
+            await t.rollback();
+            return res.status(403).json({ success: false, message: 'Cette commande ne vous appartient pas.' });
+        }
+
+        const paiementBloquant = await Paiement.findOne({
+            where: { commandeId, statut: { [Op.in]: ['en_attente', 'valide'] } },
+            transaction: t
+        });
+        if (paiementBloquant) {
+            await t.rollback();
+            return res.status(409).json({ success: false, message: 'Impossible de modifier une commande déjà payée ou en attente.' });
+        }
+
+        const produit = await Produit.findByPk(produitId, { transaction: t });
+        if (!produit) {
+            await t.rollback();
+            return res.status(404).json({ success: false, message: 'Produit introuvable.' });
+        }
+
+        const item = await CommandeProduit.create({
+            commandeId,
+            produitId,
+            fournisseurId: produit.fournisseurId,
+            quantite: qte,
+            prixUnitaire: Math.round(Number(produit.prix || 0)),
+            nomProduit: produit.nom
+        }, { transaction: t });
+
+        const commandeMaj = await recalculerTotalCommande(commandeId, t);
+        await t.commit();
+
+        return res.status(201).json({
+            success: true,
+            data: item,
+            montantTotal: commandeMaj?.montantTotal
+        });
     } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
+        if (!t.finished) await t.rollback();
+        return res.status(500).json({ success: false, message: error.message });
     }
 };

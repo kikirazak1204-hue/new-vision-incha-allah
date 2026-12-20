@@ -41,7 +41,7 @@ const Paiement = sequelize.define('Paiement', {
         validate: {
             isIn: {
                 args: [['COMMANDE', 'MISSION', 'COMMISSION', 'DEPOT']],
-                msg: "Type de paiement invalide."
+                msg: 'Type de paiement invalide.'
             }
         }
     },
@@ -53,9 +53,9 @@ const Paiement = sequelize.define('Paiement', {
     },
 
     montant: {
-        type: DataTypes.DECIMAL(10, 2),
+        type: DataTypes.DECIMAL(12, 2),
         allowNull: false,
-        validate: { min: { args: [0.01], msg: "Le montant doit être supérieur à zéro." } }
+        validate: { min: { args: [0.01], msg: 'Le montant doit être supérieur à zéro.' } }
     },
 
     // Répartition figée au moment du paiement (ne change jamais rétroactivement)
@@ -73,7 +73,7 @@ const Paiement = sequelize.define('Paiement', {
         validate: {
             isIn: {
                 args: [['en_attente', 'valide', 'rejete', 'rembourse']],
-                msg: "Statut de paiement invalide."
+                msg: 'Statut de paiement invalide.'
             }
         }
     },
@@ -83,8 +83,12 @@ const Paiement = sequelize.define('Paiement', {
         defaultValue: 'mobile_money',
         validate: {
             isIn: {
-                args: [['mobile_money', 'carte_bancaire', 'depot_kanari', 'especes', 'orange_money', 'moov_money', 'airtel_money', 'amanata', 'mynita', 'virement_bancaire', 'portefeuille']],
-                msg: "Mode de paiement non pris en charge."
+                args: [
+                    'mobile_money', 'carte_bancaire', 'depot_kanari', 'especes',
+                    'orange_money', 'moov_money', 'airtel_money', 'amanata',
+                    'mynita', 'virement_bancaire', 'portefeuille'
+                ],
+                msg: 'Mode de paiement non pris en charge.'
             }
         }
     },
@@ -99,7 +103,14 @@ const Paiement = sequelize.define('Paiement', {
     }
 }, {
     tableName: 'paiements',
-    timestamps: true
+    timestamps: true,
+    indexes: [
+        { fields: ['commandeId'] },
+        { fields: ['reservationId'] },
+        { fields: ['clientId'] },
+        { fields: ['fournisseurId'] },
+        { fields: ['statut'] }
+    ]
 });
 
 module.exports = Paiement;

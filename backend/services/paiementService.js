@@ -1,4 +1,3 @@
-const { Op } = require('sequelize');
 const PaiementPart = require('../models/PaiementPart');
 const Commande = require('../models/Commande');
 const CommandeProduit = require('../models/CommandeProduit');
@@ -7,24 +6,21 @@ const Reservation = require('../models/Reservation');
 const BonIntervention = require('../models/BonIntervention');
 const Fournisseur = require('../models/Fournisseur');
 const Solde = require('../models/Solde');
-const Facture = require('../models/Facture');
 const PF = require('./portefeuilleService');
+const { sendNotification } = require('../utils/notifications');
 
-const TAUX_BOUTIQUE = Number(process.env.COMMISSION_BOUTIQUE ?? 3);       // % sur les ventes boutique
-const TAUX_MISSION_DEFAUT = Number(process.env.COMMISSION_MISSION ?? 10);  // taux par défaut pour les missions
-const MODES_DIRECTS = ['direct_prestataire', 'especes'];                   // le prestataire encaisse lui-même
+const TAUX_BOUTIQUE = Number(process.env.COMMISSION_BOUTIQUE ?? 3);
+const TAUX_MISSION_DEFAUT = Number(process.env.COMMISSION_MISSION ?? 10);
+const MODES_DIRECTS = ['direct_prestataire', 'especes'];
 const arrondi = (n) => Math.round(Number(n) || 0);
-const fmt = (n) => Number(n).toLocaleString('fr-FR') + ' FCFA';
 
 const { ErreurPaiement } = PF;
 
-// ── FONCTION NOTIFIER FOURNISSEUR ──
 async function notifierFournisseur(fournisseurId, title, body) {
     try {
         const f = await Fournisseur.findByPk(fournisseurId, { attributes: ['fcmToken'] });
-        const admin = require('firebase-admin');
-        if (f?.fcmToken && admin.apps.length) {
-            await admin.messaging().send({ token: f.fcmToken, notification: { title, body } });
+        if (f?.fcmToken) {
+            await sendNotification({ token: f.fcmToken, title, body });
         }
     } catch (e) {
         console.warn('Notification fournisseur ignorée :', e.message);
@@ -100,7 +96,7 @@ async function calculerDu({ commandeId, reservationId, depotMontant, user, t }) 
             : arrondi(Math.max(total - frais, 0) * TAUX_BOUTIQUE / 100);
         return {
             typePaiement: 'COMMANDE', montant: total,
-            fournisseurId: parts.length === 1 ? parts[0].fournisseurId : (parts.length ? null : c.fournisseurId),
+            fournisseurId: parts.length === 1 ? parts[0].fournisseurId : null,
             tauxCommission: TAUX_BOUTIQUE, commission, net: total - commission, parts,
             details: {
                 articles: lignes.map((l) => ({ nom: l.nom, quantite: l.quantite, sousTotal: l.sousTotal })),
@@ -172,24 +168,94 @@ async function crediter(p, t) {
         let s = await Solde.findOne({ where: { fournisseurId: part.fournisseurId }, transaction: t, lock: t.LOCK.UPDATE });
         if (!s) s = await Solde.create({ fournisseurId: part.fournisseurId }, { transaction: t });
 
-        const net = part.net;
-        const nouveau = Number(s.solde) + net;
-        await s.update({ solde: nouveau, totalGagne: Number(s.totalGagne) + net }, { transaction: t });
+        const net = Number(part.net || 0);
+        const nouveau = Number(s.solde || 0) + net;
+        await s.update({ solde: nouveau, totalGagne: Number(s.totalGagne || 0) + net }, { transaction: t });
+
+        await PF.ecrire({
+            cle: `P${p.id}-GAIN-F${part.fournisseurId}`,
+            compte: 'GAINS',
+            sens: 'CREDIT',
+            categorie: 'ENCAISSEMENT',
+            montant: net,
+            base: Number(part.montant || 0),
+            taux: Number(part.taux || 0),
+            soldeApres: nouveau,
+            fournisseurId: part.fournisseurId,
+            paiementId: p.id,
+            motif: `Encaissement ${p.typePaiement} #${p.transactionId}`
+        }, t);
     }
     p.soldeCredite = true;
 }
 
+async function debiterInverseFournisseurs(p, t) {
+    if (!p.soldeCredite || p.typePaiement === 'COMMISSION' || p.typePaiement === 'DEPOT') return;
+    for (const part of await partsDe(p, t)) {
+        const s = await Solde.findOne({ where: { fournisseurId: part.fournisseurId }, transaction: t, lock: t.LOCK.UPDATE });
+        if (!s) continue;
+        const net = Number(part.net || 0);
+        if (Number(s.solde || 0) < net) {
+            throw new ErreurPaiement(409, `Solde fournisseur #${part.fournisseurId} insuffisant pour remboursement.`);
+        }
+        const nouveau = Number(s.solde || 0) - net;
+        await s.update({ solde: nouveau }, { transaction: t });
+
+        await PF.ecrire({
+            cle: `P${p.id}-GAIN-F${part.fournisseurId}-ANN`,
+            compte: 'GAINS',
+            sens: 'DEBIT',
+            categorie: 'ANNULATION',
+            montant: net,
+            soldeApres: nouveau,
+            fournisseurId: part.fournisseurId,
+            paiementId: p.id,
+            motif: `Remboursement paiement #${p.transactionId}`
+        }, t);
+    }
+    p.soldeCredite = false;
+}
+
 async function appliquerStatut(p, nouveau, { motif }, t) {
     const notifications = [];
+    const ancien = p.statut;
+
+    if (motif !== undefined) {
+        p.motif = motif ? String(motif).trim() : null;
+    }
+
     if (nouveau === 'valide') {
-        p.confirmationDate = new Date();
+        p.confirmationDate = p.confirmationDate || new Date();
         await crediter(p, t);
         if (p.typePaiement === 'COMMANDE') {
             await Commande.update({ statutPaiement: 'paye' }, { where: { id: p.commandeId }, transaction: t });
         } else if (p.typePaiement === 'MISSION') {
             await Reservation.update({ statutPaiement: 'paye' }, { where: { id: p.reservationId }, transaction: t });
         }
+        for (const part of await partsDe(p, t)) {
+            notifications.push({
+                fournisseurId: part.fournisseurId,
+                title: 'Paiement validé',
+                body: `Part créditée : ${Number(part.net || 0).toLocaleString('fr-FR')} FCFA (${p.transactionId}).`
+            });
+        }
+    } else if (nouveau === 'rembourse' && ancien === 'valide') {
+        if (p.typePaiement === 'DEPOT') {
+            await PF.annulerDepot(p, t);
+        } else {
+            await debiterInverseFournisseurs(p, t);
+            await PF.annulerRistournes(p, t);
+            if (p.modePaiement === 'portefeuille') {
+                await PF.restituerPaiementPortefeuille(p, t);
+            }
+        }
+        if (p.typePaiement === 'COMMANDE') {
+            await Commande.update({ statutPaiement: 'rembourse' }, { where: { id: p.commandeId }, transaction: t });
+        } else if (p.typePaiement === 'MISSION') {
+            await Reservation.update({ statutPaiement: 'rembourse' }, { where: { id: p.reservationId }, transaction: t });
+        }
     }
+
     p.statut = nouveau;
     await p.save({ transaction: t });
     return { notifications };

@@ -16,19 +16,19 @@ const {
     getPortefeuilleFournisseur
 } = require('../controllers/paiementController');
 
-// ── CLIENTS / PRESTATAIRES (protect) ──────────────────────
+// Clients / prestataires
 router.post('/', protect, createMobileMoneyPaiement);
 router.post('/mobile-money', protect, createMobileMoneyPaiement);
 router.post('/payer-portefeuille', protect, payerParPortefeuille);
 
 router.get('/historique', protect, getPaiementsClient);
-router.get('/a-payer', protect, getAPayer);                       // montant calculé par le serveur
-router.post('/mode-reservation', protect, definirModeReservation); // choix : en ligne / sur place
-router.get('/fournisseur/portefeuille', protect, getPortefeuilleFournisseur); // solde, encaissements, commissions + retard
-router.get('/client/missions', protect, getClientMissions);                   // 1 mission = 1 bon = 1 paiement      // total / commission / net
+router.get('/a-payer', protect, getAPayer);
+router.post('/mode-reservation', protect, definirModeReservation);
+router.get('/fournisseur/portefeuille', protect, getPortefeuilleFournisseur);
+router.get('/client/missions', protect, getClientMissions);
 router.get('/verify/:txId', protect, verifyPaiement);
 
-// ── ADMIN (protect + adminOnly) ───────────────────────────
+// Admin
 router.get('/admin/liste', protect, adminOnly, getAllPaiements);
 router.put('/admin/:id/statut', protect, adminOnly, updateStatutPaiement);
 

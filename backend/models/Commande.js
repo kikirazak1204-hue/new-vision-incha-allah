@@ -1,8 +1,5 @@
 const { DataTypes } = require('sequelize');
 const sequelize = require('../config/database');
-const User = require('./User');
-const CommandeProduit = require('./CommandeProduit');
-const Fournisseur = require('./Fournisseur');
 
 const Commande = sequelize.define('Commande', {
     id: {
@@ -26,18 +23,27 @@ const Commande = sequelize.define('Commande', {
         type: DataTypes.ENUM('en_attente', 'validée', 'annulée', 'livrée'),
         defaultValue: 'en_attente'
     },
+    statutPaiement: {
+        type: DataTypes.STRING(24),
+        allowNull: false,
+        defaultValue: 'en_attente'
+    },
     fraisLivraison: {
-        type: DataTypes.FLOAT,
+        type: DataTypes.DECIMAL(12, 2),
+        allowNull: false,
         defaultValue: 0
     },
     montantTotal: {
-        type: DataTypes.FLOAT,
+        type: DataTypes.DECIMAL(12, 2),
         allowNull: false
     }
 }, {
     tableName: 'commandes',
-    timestamps: true
+    timestamps: true,
+    indexes: [
+        { fields: ['clientId'] },
+        { fields: ['statutPaiement'] }
+    ]
 });
-
 
 module.exports = Commande;

@@ -39,9 +39,6 @@ const INCLUDES = [
     { model: Reservation, as: 'reservation', required: false }
 ];
 
-// ═══════════════════════════════════════════════════════════
-// 1. Historique du client connecté
-// ═══════════════════════════════════════════════════════════
 exports.getPaiementsClient = async (req, res) => {
     try {
         if (!req.user?.id) throw new ErreurPaiement(401, 'Non autorisé.');
@@ -54,9 +51,6 @@ exports.getPaiementsClient = async (req, res) => {
     } catch (e) { return reponseErreur(res, e, 'getPaiementsClient'); }
 };
 
-// ═══════════════════════════════════════════════════════════
-// 2. Historique complet (admin)
-// ═══════════════════════════════════════════════════════════
 exports.getAllPaiements = async (req, res) => {
     try {
         const where = {};
@@ -71,9 +65,6 @@ exports.getAllPaiements = async (req, res) => {
     } catch (e) { return reponseErreur(res, e, 'getAllPaiements'); }
 };
 
-// ═══════════════════════════════════════════════════════════
-// 3. Vérification par transactionId
-// ═══════════════════════════════════════════════════════════
 exports.verifyPaiement = async (req, res) => {
     try {
         const { txId } = req.params;
@@ -88,9 +79,6 @@ exports.verifyPaiement = async (req, res) => {
     } catch (e) { return reponseErreur(res, e, 'verifyPaiement'); }
 };
 
-// ═══════════════════════════════════════════════════════════
-// 4. Montant à payer (calculé serveur)
-// ═══════════════════════════════════════════════════════════
 exports.getAPayer = async (req, res) => {
     try {
         const { commandeId, reservationId, depot } = req.query;
@@ -112,9 +100,6 @@ exports.getAPayer = async (req, res) => {
     } catch (e) { return reponseErreur(res, e, 'getAPayer'); }
 };
 
-// ═══════════════════════════════════════════════════════════
-// 5. Choix du mode de règlement d'une mission
-// ═══════════════════════════════════════════════════════════
 exports.definirModeReservation = async (req, res) => {
     try {
         const { reservationId, modePaiement } = req.body;
@@ -130,9 +115,6 @@ exports.definirModeReservation = async (req, res) => {
     } catch (e) { return reponseErreur(res, e, 'definirModeReservation'); }
 };
 
-// ═══════════════════════════════════════════════════════════
-// 6. Création d'un paiement (Mobile Money / Carte / Dépôt)
-// ═══════════════════════════════════════════════════════════
 async function creerPaiement(du, { commandeId, reservationId, user, mode, telephone, nom, messageClient, referenceClient, transactionId }, t) {
     const paiement = await Paiement.create({
         commandeId: commandeId || null,
@@ -197,20 +179,21 @@ exports.createMobileMoneyPaiement = async (req, res) => {
     }
 };
 
-// ═══════════════════════════════════════════════════════════
-// 6 bis. Paiement avec le portefeuille
-// ═══════════════════════════════════════════════════════════
 exports.payerParPortefeuille = async (req, res) => {
     const t = await sequelize.transaction();
     try {
-        const { commandeId, reservationId } = req.body;
+        const { commandeId, reservationId, depot } = req.body;
         if (!req.user?.id) throw new ErreurPaiement(401, 'Session expirée.');
-        if (!!commandeId === !!reservationId) throw new ErreurPaiement(400, 'Fournir soit commandeId, soit reservationId.');
+        if ([commandeId, reservationId, depot].filter(Boolean).length !== 1) {
+            throw new ErreurPaiement(400, 'Fournir commandeId, reservationId ou depot.');
+        }
 
-        const du = await calculerDu({ commandeId, reservationId, user: req.user, t });
+        const du = await calculerDu({ commandeId, reservationId, depotMontant: depot, user: req.user, t });
         if (du.montant <= 0) throw new ErreurPaiement(409, 'Aucun montant à régler.');
-        const existant = await paiementExistant(commandeId, reservationId, du.typePaiement, t);
-        if (existant) throw new ErreurPaiement(409, existant.statut === 'valide' ? 'Déjà réglé.' : 'Un paiement est déjà en attente de validation.');
+        if (du.typePaiement !== 'DEPOT') {
+            const existant = await paiementExistant(commandeId, reservationId, du.typePaiement, t);
+            if (existant) throw new ErreurPaiement(409, existant.statut === 'valide' ? 'Déjà réglé.' : 'Un paiement est déjà en attente de validation.');
+        }
 
         const ref = 'WAL-' + uuidv4().substring(0, 8).toUpperCase();
         const paiement = await creerPaiement(du, {
@@ -222,7 +205,9 @@ exports.payerParPortefeuille = async (req, res) => {
         const { notifications } = await appliquerStatut(paiement, 'valide', { motif: null }, t);
         await t.commit();
 
-        notifications.forEach((n) => notifierFournisseur(n.fournisseurId, n.title, n.body));
+        for (const n of notifications) {
+            await notifierFournisseur(n.fournisseurId, n.title, n.body);
+        }
         return res.status(201).json({ success: true, message: 'Paiement effectué avec votre portefeuille.', data: paiement });
     } catch (e) {
         if (!t.finished) await t.rollback();
@@ -230,9 +215,6 @@ exports.payerParPortefeuille = async (req, res) => {
     }
 };
 
-// ═══════════════════════════════════════════════════════════
-// 7. Validation / rejet / remboursement par l'admin
-// ═══════════════════════════════════════════════════════════
 exports.updateStatutPaiement = async (req, res) => {
     const t = await sequelize.transaction();
     try {
@@ -246,7 +228,9 @@ exports.updateStatutPaiement = async (req, res) => {
         const { notifications } = await appliquerStatut(p, statut, { motif }, t);
         await t.commit();
 
-        notifications.forEach((n) => notifierFournisseur(n.fournisseurId, n.title, n.body));
+        for (const n of notifications) {
+            await notifierFournisseur(n.fournisseurId, n.title, n.body);
+        }
         return res.status(200).json({ success: true, message: `Paiement mis à jour : ${statut}.`, data: p });
     } catch (e) {
         if (!t.finished) await t.rollback();
@@ -254,9 +238,6 @@ exports.updateStatutPaiement = async (req, res) => {
     }
 };
 
-// ═══════════════════════════════════════════════════════════
-// 8. CLIENT : situation financière — missions ET commandes boutique
-// ═══════════════════════════════════════════════════════════
 const choisirPaiement = (liste) => {
     const pays = [...(liste || [])].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     return pays.find((p) => ['valide', 'en_attente'].includes(p.statut)) || pays[0] || null;
@@ -313,11 +294,12 @@ exports.getClientMissions = async (req, res) => {
         });
         const commandes = cmds.map((c) => {
             const paiement = choisirPaiement(c.paiements);
+            const statutCmd = String(c.statut || '').toUpperCase();
             let etat;
             if (paiement?.statut === 'valide') etat = 'paye';
             else if (paiement?.statut === 'en_attente') etat = 'en_attente';
             else if (paiement?.statut === 'rembourse') etat = 'rembourse';
-            else if (c.statut === 'annulée') etat = 'annulee';
+            else if (statutCmd === 'ANNULEE' || statutCmd === 'ANNULÉE') etat = 'annulee';
             else if (paiement?.statut === 'rejete') etat = 'rejete';
             else etat = 'a_payer';
             return {
@@ -338,9 +320,6 @@ exports.getClientMissions = async (req, res) => {
     } catch (e) { return reponseErreur(res, e, 'getClientMissions'); }
 };
 
-// ═══════════════════════════════════════════════════════════
-// 9. PRESTATAIRE : portefeuille
-// ═══════════════════════════════════════════════════════════
 exports.getPortefeuilleFournisseur = async (req, res) => {
     try {
         const profil = await Fournisseur.findOne({ where: { userId: req.user.id }, attributes: ['id'] });
@@ -352,17 +331,21 @@ exports.getPortefeuilleFournisseur = async (req, res) => {
         const solde = await Solde.findOne({ where: { fournisseurId: fid } });
 
         const parts = await PaiementPart.findAll({ where: { fournisseurId: fid } });
-        const idsParts = parts.map((x) => x.paiementId);
+        const idsParts = [...new Set(parts.map((x) => x.paiementId).filter(Boolean))];
         const partParPaiement = new Map(parts.map((x) => [x.paiementId, x]));
         const avecParts = idsParts.length
             ? await Paiement.findAll({ where: { id: { [Op.in]: idsParts }, typePaiement: TYPES, statut: STATUTS } })
             : [];
         const anciens = await Paiement.findAll({
-            where: { fournisseurId: fid, typePaiement: TYPES, statut: STATUTS, ...(idsParts.length ? { id: { [Op.notIn]: idsParts } } : {}) }
+            where: {
+                fournisseurId: fid, typePaiement: TYPES, statut: STATUTS,
+                ...(idsParts.length ? { id: { [Op.notIn]: idsParts } } : {})
+            }
         });
 
         const ligne = (p, part) => ({
             id: p.id, type: p.typePaiement, commandeId: p.commandeId, reservationId: p.reservationId,
+            referenceCompteRecepteur: `CPT-FRN-${fid}`,
             montant: Number(part ? part.montant : p.montant),
             commission: Number(part ? part.commission : p.commissionKanari),
             net: Number(part ? part.net : p.montantNet),
@@ -408,6 +391,7 @@ exports.getPortefeuilleFournisseur = async (req, res) => {
         const somme = (arr, k) => arr.reduce((s, x) => s + x[k], 0);
         return res.json({
             success: true,
+            referenceCompteRecepteur: `CPT-FRN-${fid}`,
             totaux: {
                 solde: Number(solde?.solde || 0), totalGagne: Number(solde?.totalGagne || 0), totalRetire: Number(solde?.totalRetire || 0),
                 brut: somme(encaissements, 'montant'), commission: somme(encaissements, 'commission'), net: somme(encaissements, 'net'),
