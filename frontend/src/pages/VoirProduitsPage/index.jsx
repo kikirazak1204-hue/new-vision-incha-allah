@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Package, ShoppingCart, Loader2, Search, X,
@@ -6,7 +6,7 @@ import {
   ImageOff, Sparkles, ChevronRight, ChevronLeft, Flame, MessageSquare
 } from 'lucide-react';
 import { usePanier } from '../../context/PanierContext';
-import DrawerMessagePartenaire from '../components/DrawerMessagePartenaire';
+import DrawerMessagePartenaire from '../../components/DrawerMessagePartenaire';
 
 const API_BASE = (
   import.meta.env.VITE_API_URL || 'https://newvision-backend.onrender.com'
@@ -50,7 +50,7 @@ function formatPrice(price) {
   const value = Number(String(price ?? '').replace(/[^\d.-]/g, ''));
   return Number.isFinite(value) && value > 0
     ? `${value.toLocaleString('fr-FR')} FCFA`
-    : 'Prix à confirmer';
+    : 'Prix Ã  confirmer';
 }
 
 function ProductImage({ product, className = '' }) {
@@ -103,7 +103,7 @@ function ProductCard({ product, index, onOpen, onAdd, adding, compact = false })
       }}
       role="button"
       tabIndex={0}
-      aria-label={`Voir les détails de ${product.nom || 'ce produit'}`}
+      aria-label={`Voir les dÃ©tails de ${product.nom || 'ce produit'}`}
     >
       <div className="relative h-52 overflow-hidden bg-slate-100 sm:h-56">
         <ProductImage product={product} className="h-full w-full" />
@@ -149,7 +149,7 @@ function ProductCard({ product, index, onOpen, onAdd, adding, compact = false })
             ) : (
               <ShoppingCart size={18} />
             )}
-            <span>{adding === id ? 'Ajout…' : 'Ajouter'}</span>
+            <span>{adding === id ? 'Ajoutâ€¦' : 'Ajouter'}</span>
           </button>
         </div>
       </div>
@@ -253,7 +253,7 @@ export default function VoirProduits() {
         id: product.id ?? product._id ?? id,
         quantite: 1,
       });
-      setNotice({ type: 'success', text: `${product.nom || 'Produit'} ajouté au panier.` });
+      setNotice({ type: 'success', text: `${product.nom || 'Produit'} ajoutÃ© au panier.` });
     } catch (err) {
       console.error('Erreur ajout panier :', err);
       setNotice({ type: 'error', text: "Impossible d'ajouter ce produit au panier." });
@@ -267,7 +267,7 @@ export default function VoirProduits() {
     if (!product.fournisseurId && !product.fournisseur?.id) {
       setNotice({
         type: 'error',
-        text: 'Aucun partenaire lié à ce produit pour le moment.',
+        text: 'Aucun partenaire liÃ© Ã  ce produit pour le moment.',
       });
       return;
     }
@@ -317,7 +317,7 @@ export default function VoirProduits() {
         }
       `}</style>
 
-      {/* En-tête Hero Kanari */}
+      {/* En-tÃªte Hero Kanari */}
       <header className="relative overflow-hidden bg-[#061A3A] text-white">
         <div className="pointer-events-none absolute -right-20 -top-28 h-80 w-80 rounded-full border-[42px] border-white/[0.045]" />
         <div className="pointer-events-none absolute -bottom-28 right-[18%] h-64 w-64 rounded-full bg-[#F2B632]/[0.08] blur-2xl" />
@@ -328,7 +328,7 @@ export default function VoirProduits() {
               onClick={() => navigate('/')}
               className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-white/15 bg-white/[0.07] px-4 py-2 text-sm font-bold text-blue-100 transition hover:-translate-x-1 hover:border-[#F2B632]/60 hover:text-[#F2B632]"
             >
-              <ArrowLeft size={18} /> Retour à l'accueil
+              <ArrowLeft size={18} /> Retour Ã  l'accueil
             </button>
 
             <button
@@ -347,10 +347,10 @@ export default function VoirProduits() {
                 <Sparkles size={14} /> Boutique Kanari Service
               </div>
               <h1 className="text-3xl font-black leading-tight tracking-tight sm:text-4xl lg:text-5xl">
-                Tous nos produits <span className="text-[#F2B632]">à portée de clic.</span>
+                Tous nos produits <span className="text-[#F2B632]">Ã  portÃ©e de clic.</span>
               </h1>
               <p className="mt-4 max-w-xl text-sm leading-relaxed text-blue-100 sm:text-base">
-                Découvrez les articles disponibles chez nos partenaires à Niamey et ajoutez-les directement à votre panier.
+                DÃ©couvrez les articles disponibles chez nos partenaires Ã  Niamey et ajoutez-les directement Ã  votre panier.
               </p>
             </div>
             <div className="kanari-float hidden h-36 w-36 items-center justify-center rounded-[2rem] border border-white/10 bg-white/[0.07] text-[#F2B632] shadow-2xl shadow-black/10 md:flex lg:h-44 lg:w-44">
@@ -362,7 +362,7 @@ export default function VoirProduits() {
       </header>
 
       <div className="mx-auto -mt-5 max-w-7xl px-4 sm:px-6 lg:px-8">
-        {/* Barre de recherche, tri et catégories */}
+        {/* Barre de recherche, tri et catÃ©gories */}
         <section className="kanari-enter relative z-10 rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_14px_40px_rgba(6,26,58,0.09)] sm:p-4">
           <div className="flex flex-col gap-3 md:flex-row">
             <div className="relative flex-1">
@@ -371,7 +371,7 @@ export default function VoirProduits() {
                 type="search"
                 value={search}
                 onChange={event => setSearch(event.target.value)}
-                placeholder="Rechercher un produit ou une catégorie..."
+                placeholder="Rechercher un produit ou une catÃ©gorie..."
                 aria-label="Rechercher un produit"
                 className="min-h-[50px] w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-12 pr-4 text-sm text-[#061A3A] outline-none transition placeholder:text-slate-400 focus:border-[#123D72] focus:bg-white focus:ring-4 focus:ring-[#123D72]/10"
               />
@@ -395,7 +395,7 @@ export default function VoirProduits() {
                 aria-label="Trier les produits"
                 className="min-h-[50px] w-full appearance-none rounded-xl border border-slate-200 bg-white py-3 pl-11 pr-10 text-sm font-bold text-[#061A3A] outline-none transition focus:border-[#123D72] focus:ring-4 focus:ring-[#123D72]/10"
               >
-                <option value="recent">Trier : nouveautés</option>
+                <option value="recent">Trier : nouveautÃ©s</option>
                 <option value="price-asc">Prix : moins cher</option>
                 <option value="price-desc">Prix : plus cher</option>
               </select>
@@ -418,7 +418,7 @@ export default function VoirProduits() {
                         : 'bg-slate-100 text-slate-600 hover:bg-[#EEF4FB] hover:text-[#061A3A]'
                     }`}
                   >
-                    {cat === 'toutes' ? 'Toutes les catégories' : cat}
+                    {cat === 'toutes' ? 'Toutes les catÃ©gories' : cat}
                   </button>
                 );
               })}
@@ -428,10 +428,10 @@ export default function VoirProduits() {
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-500">
             <span>
               {loading
-                ? 'Chargement du catalogue…'
-                : `${produitsFiltres.length} produit${produitsFiltres.length > 1 ? 's' : ''} trouvé${produitsFiltres.length > 1 ? 's' : ''}`}
+                ? 'Chargement du catalogueâ€¦'
+                : `${produitsFiltres.length} produit${produitsFiltres.length > 1 ? 's' : ''} trouvÃ©${produitsFiltres.length > 1 ? 's' : ''}`}
             </span>
-            {search && <span>Résultats pour « {search} »</span>}
+            {search && <span>RÃ©sultats pour Â« {search} Â»</span>}
           </div>
         </section>
 
@@ -454,7 +454,7 @@ export default function VoirProduits() {
           </div>
         )}
 
-        {/* Défilement horizontal (À la une) */}
+        {/* DÃ©filement horizontal (Ã€ la une) */}
         {!loading && !error && produitsVedettes.length > 0 && (
           <section className="pt-9">
             <div className="mb-4 flex items-center justify-between gap-3">
@@ -462,13 +462,13 @@ export default function VoirProduits() {
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#FFF7E5] text-[#F2B632]">
                   <Flame size={18} />
                 </span>
-                <h2 className="text-lg font-black text-[#061A3A] sm:text-xl">À la une</h2>
+                <h2 className="text-lg font-black text-[#061A3A] sm:text-xl">Ã€ la une</h2>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => scrollCarousel('left')}
-                  aria-label="Défiler vers la gauche"
+                  aria-label="DÃ©filer vers la gauche"
                   className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#061A3A] shadow-sm transition hover:border-[#F2B632] hover:bg-[#FFF7E5]"
                 >
                   <ChevronLeft size={18} />
@@ -476,7 +476,7 @@ export default function VoirProduits() {
                 <button
                   type="button"
                   onClick={() => scrollCarousel('right')}
-                  aria-label="Défiler vers la droite"
+                  aria-label="DÃ©filer vers la droite"
                   className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#061A3A] shadow-sm transition hover:border-[#F2B632] hover:bg-[#FFF7E5]"
                 >
                   <ChevronRight size={18} />
@@ -530,14 +530,14 @@ export default function VoirProduits() {
                 onClick={fetchProduits}
                 className="mt-6 inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#123D72] px-5 py-3 text-sm font-extrabold text-white transition hover:bg-[#061A3A]"
               >
-                <RefreshCw size={17} /> Réessayer
+                <RefreshCw size={17} /> RÃ©essayer
               </button>
             </div>
           ) : produitsFiltres.length === 0 ? (
             <div className="kanari-enter rounded-3xl border border-slate-200 bg-white px-6 py-12 text-center">
               <Search className="mx-auto text-slate-300" size={38} />
-              <h2 className="mt-4 text-lg font-black text-[#061A3A]">Aucun produit trouvé</h2>
-              <p className="mt-2 text-sm text-slate-600">Essayez un autre mot-clé ou réinitialisez les filtres.</p>
+              <h2 className="mt-4 text-lg font-black text-[#061A3A]">Aucun produit trouvÃ©</h2>
+              <p className="mt-2 text-sm text-slate-600">Essayez un autre mot-clÃ© ou rÃ©initialisez les filtres.</p>
               <button
                 type="button"
                 onClick={() => {
@@ -546,7 +546,7 @@ export default function VoirProduits() {
                 }}
                 className="mt-5 rounded-xl bg-[#123D72] px-5 py-3 text-sm font-bold text-white hover:bg-[#061A3A]"
               >
-                Réinitialiser
+                RÃ©initialiser
               </button>
             </div>
           ) : (
@@ -566,7 +566,7 @@ export default function VoirProduits() {
         </section>
       </div>
 
-      {/* Modale détail produit */}
+      {/* Modale dÃ©tail produit */}
       {selectedProduct && (
         <div
           className="fixed inset-0 z-[60] flex items-end justify-center bg-[#061A3A]/70 p-0 backdrop-blur-sm sm:items-center sm:p-5"
@@ -584,7 +584,7 @@ export default function VoirProduits() {
             <button
               type="button"
               onClick={() => setSelectedProduct(null)}
-              aria-label="Fermer les détails"
+              aria-label="Fermer les dÃ©tails"
               className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-[#061A3A] shadow-lg transition hover:rotate-90 hover:bg-[#F2B632]"
             >
               <X size={20} />
@@ -594,7 +594,7 @@ export default function VoirProduits() {
             </div>
             <div className="p-5 sm:p-7">
               <span className="inline-flex rounded-full bg-[#FFF7E5] px-3 py-1.5 text-xs font-extrabold uppercase tracking-wide text-[#061A3A]">
-                {selectedProduct.categorie || 'Détails du produit'}
+                {selectedProduct.categorie || 'DÃ©tails du produit'}
               </span>
               <h2 id="product-modal-title" className="mt-3 text-2xl font-black text-[#061A3A]">
                 {selectedProduct.nom || 'Produit'}
@@ -606,7 +606,7 @@ export default function VoirProduits() {
               )}
               <div className="mt-6 flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Prix affiché</p>
+                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Prix affichÃ©</p>
                   <p className="mt-1 text-2xl font-black text-[#123D72]">{formatPrice(selectedProduct.prix)}</p>
                 </div>
                 <div className="flex flex-col gap-2.5 sm:flex-row">
@@ -634,7 +634,7 @@ export default function VoirProduits() {
         </div>
       )}
 
-      {/* Panneau latéral messagerie produit */}
+      {/* Panneau latÃ©ral messagerie produit */}
       <DrawerMessagePartenaire
         ouvert={Boolean(chatProduct)}
         onFermer={() => setChatProduct(null)}
