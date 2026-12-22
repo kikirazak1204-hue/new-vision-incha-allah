@@ -87,6 +87,15 @@ Paiement.belongsTo(User, { foreignKey: 'clientId', as: 'client' });
 User.hasMany(Message, { foreignKey: 'senderId', as: 'messagesEnvoyes' });
 Message.belongsTo(User, { foreignKey: 'senderId', as: 'expediteur' });
 
+Produit.hasMany(Message, { foreignKey: 'produitId', as: 'messagesProduit', constraints: false });
+Message.belongsTo(Produit, { foreignKey: 'produitId', as: 'produitMessage', constraints: false });
+
+Fournisseur.hasMany(Message, { foreignKey: 'fournisseurId', as: 'messagesFournisseur', constraints: false });
+Message.belongsTo(Fournisseur, { foreignKey: 'fournisseurId', as: 'fournisseurMessage', constraints: false });
+
+User.hasMany(Message, { foreignKey: 'clientId', as: 'messagesClient', constraints: false });
+Message.belongsTo(User, { foreignKey: 'clientId', as: 'clientMessage', constraints: false });
+
 Reservation.hasMany(Devis, { foreignKey: 'reservationId', as: 'devis' });
 Devis.belongsTo(Reservation, { foreignKey: 'reservationId', as: 'reservationDevis' });
 

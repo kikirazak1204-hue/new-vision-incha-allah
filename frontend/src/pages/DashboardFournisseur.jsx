@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getDashboardFournisseur, getProduitsFournisseur, deleteProduit, addProduit } from '../util/api';
 import { useNotification } from '../context/NotificationContext.jsx';
@@ -7,6 +7,8 @@ import OngletCommandesFournisseur from '../components/paiements/OngletCommandesF
 import { STATUT, STATUT_FALLBACK, BADGE_PROFIL, STATUTS_TELEPHONE_VISIBLE } from '../constants/statuts';
 import BonInterventionPrint from '../components/BonInterventionPrint';
 import SuiviMissionLive from '../components/SuiviMissionLive';
+import InboxPartenaireProduits from '../components/InboxPartenaireProduits';
+
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -1189,8 +1191,33 @@ export default function DashboardFournisseur({ setCurrentView }) {
     const [ajoutProduitOuvert, setAjoutProduitOuvert] = useState(false);
     const [lastSync, setLastSync] = useState(null);
     const [refreshing, setRefreshing] = useState(false);
+    const [unreadMessagesProduits, setUnreadMessagesProduits] = useState(0);
     const dernierJson = useRef('');
     const token = localStorage.getItem('token');
+
+    const chargerUnreadMessagesProduits = useCallback(async () => {
+        if (!token) return;
+        try {
+            const res = await fetch(`${API}/api/messages/conversations-partenaire`, {
+                headers: { Authorization: `Bearer ${token}` }
+            });
+            if (!res.ok) return;
+            const json = await res.json();
+            const list = Array.isArray(json?.data) ? json.data : [];
+            const total = list.reduce((sum, c) => sum + Number(c.nonLus || 0), 0);
+            setUnreadMessagesProduits(total);
+        } catch {
+            // Silencieux : le dashboard reste utilisable même si la messagerie est indisponible.
+        }
+    }, [token]);
+
+    useEffect(() => {
+        chargerUnreadMessagesProduits();
+        const intervalMessages = setInterval(() => {
+            if (!document.hidden) chargerUnreadMessagesProduits();
+        }, 30000);
+        return () => clearInterval(intervalMessages);
+    }, [chargerUnreadMessagesProduits]);
 
     let currentUser = {};
     try { currentUser = JSON.parse(localStorage.getItem('user')) || {}; } catch { }
@@ -1231,7 +1258,11 @@ export default function DashboardFournisseur({ setCurrentView }) {
     const actualiser = async () => {
         if (refreshing) return;
         setRefreshing(true);
-        try { await chargerDonnees(); } finally { setRefreshing(false); }
+        try {
+            await Promise.all([chargerDonnees(), chargerUnreadMessagesProduits()]);
+        } finally {
+            setRefreshing(false);
+        }
     };
 
     const callAction = async (id, endpoint, nextStatut, body = {}) => {
@@ -1301,6 +1332,7 @@ export default function DashboardFournisseur({ setCurrentView }) {
         { id: 'missions', label: 'Interventions', badge: missionsActives.length },
         { id: 'commandes', label: 'Commandes Shop' },
         { id: 'produits', label: 'Catalogue' },
+        { id: 'messages-produits', label: 'Messages produits', badge: unreadMessagesProduits },
         { id: 'solde', label: 'Portefeuille' },
         { id: 'profil', label: 'Fiche Établissement' },
     ];
@@ -1367,6 +1399,40 @@ export default function DashboardFournisseur({ setCurrentView }) {
                         </div>
                     </header>
 
+                    <section className="relative overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#061a3a] via-[#0b2a57] to-[#123d70] p-6 sm:p-8 text-white shadow-2xl shadow-[#061a3a]/15 print:hidden">
+                        <div className="pointer-events-none absolute -right-10 -top-20 h-64 w-64 rounded-full border-[28px] border-white/5" />
+                        <div className="pointer-events-none absolute -bottom-24 right-1/4 h-56 w-56 rounded-full bg-amber-400/10 blur-3xl" />
+                        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+                            <div className="max-w-2xl">
+                                <div className="inline-flex items-center gap-2 rounded-full border border-amber-300/30 bg-amber-300/10 px-3 py-1 text-[10px] font-black uppercase tracking-[.18em] text-amber-200">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" /> Espace partenaire Kanari
+                                </div>
+                                <h2 className="mt-4 text-2xl sm:text-3xl font-black tracking-tight">Bonjour {profil?.nom || currentUser.nom || 'Partenaire'} 👋</h2>
+                                <p className="mt-2 max-w-xl text-sm leading-6 text-blue-100/85">Bienvenue dans votre espace de travail. Retrouvez vos missions, vos ventes, vos messages et vos revenus au même endroit.</p>
+                                <div className="mt-5 flex flex-wrap gap-2">
+                                    <button onClick={() => setActiveTab('missions')} className="rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-black text-[#061a3a] shadow-lg shadow-amber-400/20 transition hover:bg-amber-300">Voir mes interventions</button>
+                                    <button onClick={() => setActiveTab('messages-produits')} className="rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-white/15">Ouvrir mes messages {unreadMessagesProduits > 0 ? `(${unreadMessagesProduits})` : ''}</button>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3 lg:min-w-[270px]">
+                                <div className="rounded-2xl border border-white/10 bg-white/10 p-4 backdrop-blur-sm">
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-blue-100/70">Missions actives</p>
+                                    <p className="mt-1 text-3xl font-black">{missionsActives.length}</p>
+                                </div>
+                                <div className="rounded-2xl border border-white/10 bg-white/10 p-4 backdrop-blur-sm">
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-blue-100/70">Messages non lus</p>
+                                    <p className="mt-1 text-3xl font-black">{unreadMessagesProduits}</p>
+                                </div>
+                                <div className="col-span-2 rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
+                                    <div className="flex items-center justify-between gap-3">
+                                        <span className="text-xs font-semibold text-blue-100/80">Statut de votre espace</span>
+                                        <span className={`rounded-full px-2.5 py-1 text-[10px] font-black ${badgeProfil.bg} ${badgeProfil.text}`}>{badgeProfil.label}</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
                     {missionsATraiter.length > 0 && activeTab !== 'missions' && (
                         <div className="bg-amber-50 border border-amber-200 rounded-3xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                             <div className="flex items-center gap-3">
@@ -1386,6 +1452,30 @@ export default function DashboardFournisseur({ setCurrentView }) {
                                 <StatCard label="Missions traitées" value={stats?.totalMissions ?? 0} gradient="from-[#061a3a] to-amber-400" onClick={() => setActiveTab('missions')} />
                                 <StatCard label="Ventes directes" value={stats?.totalCommandes ?? 0} gradient="from-[#061a3a] to-blue-400" onClick={() => setActiveTab('commandes')} />
                                 <StatCard label="Chiffre d'affaires" value={`${stats?.totalRevenus?.toLocaleString() ?? 0} F`} gradient="from-emerald-500 to-teal-500" onClick={() => setActiveTab('solde')} />
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-left">
+                                <button onClick={() => setActiveTab('messages-produits')} className="group rounded-2xl border border-amber-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-lg hover:shadow-amber-900/5">
+                                    <div className="flex items-center justify-between gap-3">
+                                        <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-50 text-xl">💬</span>
+                                        {unreadMessagesProduits > 0 && <span className="rounded-full bg-rose-500 px-2.5 py-1 text-[10px] font-black text-white">{unreadMessagesProduits} nouveau{unreadMessagesProduits > 1 ? 'x' : ''}</span>}
+                                    </div>
+                                    <h3 className="mt-4 text-sm font-black text-[#061a3a]">Messages produits</h3>
+                                    <p className="mt-1 text-xs leading-5 text-slate-500">Échangez avec vos clients au sujet de vos articles et commandes.</p>
+                                    <span className="mt-4 inline-flex items-center gap-2 text-xs font-black text-amber-700">Ouvrir la messagerie <span className="transition group-hover:translate-x-1">→</span></span>
+                                </button>
+                                <button onClick={() => setActiveTab('produits')} className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-lg">
+                                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-50 text-xl">🛍️</span>
+                                    <h3 className="mt-4 text-sm font-black text-[#061a3a]">Ma vitrine</h3>
+                                    <p className="mt-1 text-xs leading-5 text-slate-500">Ajoutez des articles, actualisez vos prix et gérez votre catalogue.</p>
+                                    <span className="mt-4 inline-flex items-center gap-2 text-xs font-black text-[#123d70]">Gérer mes produits <span className="transition group-hover:translate-x-1">→</span></span>
+                                </button>
+                                <button onClick={() => setActiveTab('solde')} className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:-translate-y-1 hover:shadow-lg">
+                                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-50 text-xl">💳</span>
+                                    <h3 className="mt-4 text-sm font-black text-[#061a3a]">Mes revenus</h3>
+                                    <p className="mt-1 text-xs leading-5 text-slate-500">Consultez votre portefeuille, vos commissions et vos retraits.</p>
+                                    <span className="mt-4 inline-flex items-center gap-2 text-xs font-black text-emerald-700">Voir mon portefeuille <span className="transition group-hover:translate-x-1">→</span></span>
+                                </button>
                             </div>
 
                             <div className="rounded-3xl border border-amber-200 bg-white p-6 md:p-7 shadow-sm text-left">
@@ -1526,6 +1616,28 @@ export default function DashboardFournisseur({ setCurrentView }) {
                                         </div>
                                     ))}
                                 </div>
+                            </div>
+                        </section>
+                    )}
+
+                    {activeTab === 'messages-produits' && (
+                        <section className="space-y-5 text-left">
+                            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#061a3a] to-[#123d70] p-6 sm:p-7 text-white shadow-xl">
+                                <div className="absolute -right-8 -top-10 h-40 w-40 rounded-full border-[18px] border-white/5" />
+                                <div className="relative z-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                                    <div>
+                                        <span className="text-[10px] font-black uppercase tracking-[.18em] text-amber-300">Communication boutique</span>
+                                        <h2 className="mt-2 text-2xl font-black">Messages produits</h2>
+                                        <p className="mt-1 max-w-xl text-sm leading-6 text-blue-100/80">Répondez aux questions des clients, clarifiez les détails des articles et gardez vos échanges au même endroit.</p>
+                                    </div>
+                                    <div className="rounded-2xl border border-white/15 bg-white/10 px-5 py-4 text-center backdrop-blur-sm">
+                                        <p className="text-[10px] font-bold uppercase tracking-wider text-blue-100/70">Messages non lus</p>
+                                        <p className="mt-1 text-3xl font-black text-amber-300">{unreadMessagesProduits}</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="rounded-3xl border border-slate-200 bg-white p-3 sm:p-5 shadow-sm">
+                                <InboxPartenaireProduits onUnreadChange={setUnreadMessagesProduits} />
                             </div>
                         </section>
                     )}

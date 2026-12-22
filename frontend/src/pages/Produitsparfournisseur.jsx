@@ -3,23 +3,32 @@ import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Package, ShoppingCart, Loader2, Search, X,
   CheckCircle2, AlertCircle, RefreshCw, SlidersHorizontal, Eye,
-  ImageOff, Sparkles, ChevronRight, Info
+  ImageOff, Sparkles, ChevronRight, Info, MessageSquare
 } from 'lucide-react';
 import { usePanier } from '../context/PanierContext';
+import DrawerMessagePartenaire from '../components/DrawerMessagePartenaire';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'https://newvision-backend.onrender.com';
-const BRAND = {
-  navy: '#061A3A',
-  blue: '#123D72',
-  gold: '#F2B632',
-  paleBlue: '#EEF4FB',
-  paleGold: '#FFF7E5'
-};
+const API_BASE = (
+  import.meta.env.VITE_API_URL || 'https://newvision-backend.onrender.com'
+).replace(/\/api\/?$/i, '').replace(/\/+$/, '');
+
+function getAuthSession() {
+  try {
+    const token = localStorage.getItem('token') || '';
+    const rawUser = localStorage.getItem('user');
+    const user = rawUser ? JSON.parse(rawUser) : null;
+    return { token, userId: user?.id ?? null };
+  } catch {
+    return { token: '', userId: null };
+  }
+}
 
 function getImageUrl(image) {
   if (!image) return '';
   if (/^(https?:|data:|blob:)/i.test(image)) return image;
-  return `${API_BASE}/uploads/${String(image).replace(/^\/+/, '')}`;
+  const cleanPath = String(image).replace(/^\/+/, '');
+  if (cleanPath.startsWith('uploads/')) return `${API_BASE}/${cleanPath}`;
+  return `${API_BASE}/uploads/${cleanPath}`;
 }
 
 function formatPrice(price) {
@@ -30,6 +39,10 @@ function formatPrice(price) {
 function ProductImage({ product, className = '' }) {
   const [failed, setFailed] = useState(false);
   const src = getImageUrl(product.image || product.photo || product.imageUrl);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (!src || failed) {
     return (
@@ -120,6 +133,7 @@ export default function ProduitsParFournisseur() {
   const { fournisseurId } = useParams();
   const navigate = useNavigate();
   const { ajouterAuPanier } = usePanier();
+  const { token, userId } = useMemo(() => getAuthSession(), []);
 
   const [produits, setProduits] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -127,6 +141,7 @@ export default function ProduitsParFournisseur() {
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState('recent');
   const [selectedProduct, setSelectedProduct] = useState(null);
+  const [chatProduct, setChatProduct] = useState(null);
   const [addingId, setAddingId] = useState('');
   const [notice, setNotice] = useState(null);
 
@@ -163,9 +178,12 @@ export default function ProduitsParFournisseur() {
   }, [notice]);
 
   useEffect(() => {
-    if (!selectedProduct) return undefined;
+    if (!selectedProduct && !chatProduct) return undefined;
     const onKeyDown = event => {
-      if (event.key === 'Escape') setSelectedProduct(null);
+      if (event.key === 'Escape') {
+        if (chatProduct) setChatProduct(null);
+        else setSelectedProduct(null);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     document.body.style.overflow = 'hidden';
@@ -173,7 +191,7 @@ export default function ProduitsParFournisseur() {
       window.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = '';
     };
-  }, [selectedProduct]);
+  }, [selectedProduct, chatProduct]);
 
   const nomFournisseur = useMemo(() => {
     const item = produits.find(p => p?.fournisseur?.nomEntreprise || p?.fournisseur?.nom);
@@ -210,6 +228,24 @@ export default function ProduitsParFournisseur() {
     } finally {
       window.setTimeout(() => setAddingId(''), 450);
     }
+  };
+
+  const ouvrirMessagerieProduit = product => {
+    if (!product) return;
+    const resolvedFournisseurId = product.fournisseurId ?? product.fournisseur?.id ?? Number(fournisseurId);
+    if (!resolvedFournisseurId) {
+      setNotice({ type: 'error', text: 'Aucun partenaire lié à ce produit pour le moment.' });
+      return;
+    }
+    const normalise = {
+      ...product,
+      id: product.id ?? product._id ?? product.produitId,
+      fournisseurId: resolvedFournisseurId,
+      fournisseurNom: nomFournisseur || product.fournisseurNom,
+      image: getImageUrl(product.image || product.photo || product.imageUrl),
+    };
+    setSelectedProduct(null);
+    setChatProduct(normalise);
   };
 
   return (
@@ -444,23 +480,40 @@ export default function ProduitsParFournisseur() {
               <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-600">
                 {selectedProduct.description || 'Aucune description supplémentaire pour ce produit.'}
               </p>
-              <div className="mt-6 flex flex-col gap-4 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="mt-6 flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Prix affiché</p>
                   <p className="mt-1 text-2xl font-black text-[#123D72]">{formatPrice(selectedProduct.prix)}</p>
                 </div>
-                <button type="button" onClick={() => {
-                  handleAdd(selectedProduct);
-                  setSelectedProduct(null);
-                }}
-                  className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-[#F2B632] px-6 py-4 text-sm font-black text-[#061A3A] shadow-lg shadow-amber-500/15 transition hover:-translate-y-0.5 hover:bg-[#E5A91F] active:scale-95">
-                  <ShoppingCart size={19} /> Ajouter au panier
-                </button>
+                <div className="flex flex-col gap-2.5 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={() => ouvrirMessagerieProduit(selectedProduct)}
+                    className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl border border-[#123D72]/25 bg-[#EEF4FB] px-5 py-4 text-sm font-extrabold text-[#061A3A] transition hover:bg-[#dce9f7]"
+                  >
+                    <MessageSquare size={19} /> Message partenaire
+                  </button>
+                  <button type="button" onClick={() => {
+                    handleAdd(selectedProduct);
+                    setSelectedProduct(null);
+                  }}
+                    className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-[#F2B632] px-6 py-4 text-sm font-black text-[#061A3A] shadow-lg shadow-amber-500/15 transition hover:-translate-y-0.5 hover:bg-[#E5A91F] active:scale-95">
+                    <ShoppingCart size={19} /> Ajouter au panier
+                  </button>
+                </div>
               </div>
             </div>
           </section>
         </div>
       )}
+
+      <DrawerMessagePartenaire
+        ouvert={Boolean(chatProduct)}
+        onFermer={() => setChatProduct(null)}
+        produit={chatProduct}
+        token={token}
+        userId={userId}
+      />
     </main>
   );
 }
