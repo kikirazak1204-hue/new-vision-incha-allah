@@ -27,6 +27,26 @@ async function notifierFournisseur(fournisseurId, title, body) {
     }
 }
 
+async function chargerDestinataireFournisseur(fournisseurId, t) {
+    if (!fournisseurId) return null;
+    try {
+        const f = await Fournisseur.findByPk(fournisseurId, {
+            attributes: ['id', 'telephone', 'codeUnique', 'userId'],
+            ...(t ? { transaction: t } : {})
+        });
+        if (!f) return null;
+        return {
+            id: f.id,
+            nom: f.codeUnique ? `Partenaire ${f.codeUnique}` : `Partenaire #${f.id}`,
+            telephone: f.telephone || null,
+            codeUnique: f.codeUnique || null
+        };
+    } catch (e) {
+        console.warn('Chargement destinataire fournisseur ignoré :', e.message);
+        return null;
+    }
+}
+
 async function chargerLignes(commandeId, t) {
     const items = await CommandeProduit.findAll({
         where: { commandeId },
@@ -77,7 +97,9 @@ async function calculerDu({ commandeId, reservationId, depotMontant, user, t }) 
         if (m < PF.DEPOT_MIN) throw new ErreurPaiement(400, `Dépôt minimum : ${PF.DEPOT_MIN} FCFA.`);
         if (m > PF.DEPOT_MAX) throw new ErreurPaiement(400, `Dépôt maximum : ${PF.DEPOT_MAX.toLocaleString('fr-FR')} FCFA.`);
         return {
-            typePaiement: 'DEPOT', montant: m, fournisseurId: null, tauxCommission: 0, commission: 0, net: 0, parts: [],
+            typePaiement: 'DEPOT', montant: m, fournisseurId: null, destinataire: null,
+            multiPartenaires: false,
+            tauxCommission: 0, commission: 0, net: 0, parts: [],
             details: { articles: [{ nom: 'Dépôt sur mon portefeuille Kanari', quantite: 1, sousTotal: m }] }
         };
     }
@@ -94,9 +116,12 @@ async function calculerDu({ commandeId, reservationId, depotMontant, user, t }) 
         const commission = parts.length
             ? parts.reduce((s, x) => s + x.commission, 0)
             : arrondi(Math.max(total - frais, 0) * TAUX_BOUTIQUE / 100);
+        const multiPartenaires = parts.length > 1;
+        const fournisseurId = parts.length === 1 ? parts[0].fournisseurId : null;
+        const destinataire = multiPartenaires ? null : await chargerDestinataireFournisseur(fournisseurId, t);
         return {
             typePaiement: 'COMMANDE', montant: total,
-            fournisseurId: parts.length === 1 ? parts[0].fournisseurId : null,
+            fournisseurId, destinataire, multiPartenaires,
             tauxCommission: TAUX_BOUTIQUE, commission, net: total - commission, parts,
             details: {
                 articles: lignes.map((l) => ({ nom: l.nom, quantite: l.quantite, sousTotal: l.sousTotal })),
@@ -122,11 +147,13 @@ async function calculerDu({ commandeId, reservationId, depotMontant, user, t }) 
     const taux = Number(bon.tauxCommissionApplique ?? TAUX_MISSION_DEFAUT);
     const commission = commissionDuBon(bon);
     const fournisseurId = bon.fournisseurId ?? r.fournisseurId;
+    const destinataire = await chargerDestinataireFournisseur(fournisseurId, t);
 
     if (MODES_DIRECTS.includes(r.modePaiement)) {
         if (!estPrestataire) throw new ErreurPaiement(409, 'Cette mission se règle directement auprès du prestataire.');
         return {
-            typePaiement: 'COMMISSION', montant: commission, fournisseurId,
+            typePaiement: 'COMMISSION', montant: commission, fournisseurId, destinataire,
+            multiPartenaires: false,
             tauxCommission: taux, commission, net: 0, parts: [],
             details: { articles: [{ nom: `Commission Kanari — mission #${reservationId}`, quantite: 1, sousTotal: commission }] }
         };
@@ -136,7 +163,8 @@ async function calculerDu({ commandeId, reservationId, depotMontant, user, t }) 
     const articles = [{ nom: "Main d'œuvre", quantite: 1, sousTotal: arrondi(bon.montantMainOeuvre) }];
     if (arrondi(bon.montantPiecesOutils) > 0) articles.push({ nom: 'Pièces / matériel', quantite: 1, sousTotal: arrondi(bon.montantPiecesOutils) });
     return {
-        typePaiement: 'MISSION', montant: total, fournisseurId,
+        typePaiement: 'MISSION', montant: total, fournisseurId, destinataire,
+        multiPartenaires: false,
         tauxCommission: taux, commission, net: total - commission,
         parts: fournisseurId ? [{ fournisseurId, montant: total, commission, net: total - commission, taux }] : [],
         details: { articles }

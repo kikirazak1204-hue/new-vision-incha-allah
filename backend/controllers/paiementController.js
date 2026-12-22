@@ -95,8 +95,17 @@ exports.getAPayer = async (req, res) => {
                     existant.statut === 'valide' ? 'DEJA_REGLE' : 'EN_ATTENTE');
             }
         }
-        const { parts, commission, net, tauxCommission, fournisseurId, ...visible } = du;
-        return res.json({ success: true, data: { ...visible, devise: 'FCFA' } });
+        const { parts, commission, net, tauxCommission, fournisseurId, destinataire, multiPartenaires, ...visible } = du;
+        return res.json({
+            success: true,
+            data: {
+                ...visible,
+                destinataire: destinataire || null,
+                partenaire: destinataire || null,
+                multiPartenaires: Boolean(multiPartenaires),
+                devise: 'FCFA'
+            }
+        });
     } catch (e) { return reponseErreur(res, e, 'getAPayer'); }
 };
 
@@ -147,7 +156,7 @@ async function creerPaiement(du, { commandeId, reservationId, user, mode, teleph
 exports.createMobileMoneyPaiement = async (req, res) => {
     const t = await sequelize.transaction();
     try {
-        const { commandeId, reservationId, depot, telephone, nom, messageClient, referenceClient, modePaiement } = req.body;
+        const { commandeId, reservationId, depot, telephone, nom, messageClient, referenceClient, modePaiement, numeroDestinataire } = req.body;
 
         if (!req.user?.id) throw new ErreurPaiement(401, 'Session expirée ou utilisateur non identifié.');
         if ([commandeId, reservationId, depot].filter(Boolean).length !== 1) throw new ErreurPaiement(400, 'Fournir commandeId, reservationId ou depot.');
@@ -165,7 +174,19 @@ exports.createMobileMoneyPaiement = async (req, res) => {
             }
         }
 
-        const paiement = await creerPaiement(du, { commandeId, reservationId, user: req.user, mode, telephone, nom, messageClient, referenceClient }, t);
+        const numCible = du.destinataire?.telephone || (numeroDestinataire ? String(numeroDestinataire).trim() : null);
+        const etiquette = du.multiPartenaires
+            ? 'Commande multi-partenaires (compte Kanari)'
+            : (du.destinataire?.nom || 'destinataire');
+        const messageFinal =
+            messageClient?.trim() ||
+            (numCible ? `Paiement vers ${etiquette} (${numCible})` : null);
+
+        const paiement = await creerPaiement(
+            du,
+            { commandeId, reservationId, user: req.user, mode, telephone, nom, messageClient: messageFinal, referenceClient },
+            t
+        );
 
         await t.commit();
         return res.status(201).json({

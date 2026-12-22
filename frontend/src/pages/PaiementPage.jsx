@@ -27,12 +27,82 @@ const lireUser = () => {
     }
 };
 
+const extraireDestinataire = ({ isDepot, du, trancheActive, reservation }) => {
+    if (isDepot) {
+        return {
+            numero: NUMERO_KANARI_OFFICIEL,
+            nom: 'Kanari Service (Compte officiel)',
+            source: 'plateforme',
+        };
+    }
+
+    if (du?.multiPartenaires) {
+        return {
+            numero: NUMERO_KANARI_OFFICIEL,
+            nom: 'Kanari Service (Commande multi-partenaires)',
+            source: 'multi',
+        };
+    }
+
+    const candidats = [
+        { obj: trancheActive, label: 'tranche' },
+        { obj: du, label: 'dossier' },
+        { obj: du?.partenaire, label: 'partenaire' },
+        { obj: du?.prestataire, label: 'prestataire' },
+        { obj: du?.fournisseur, label: 'fournisseur' },
+        { obj: du?.vendeur, label: 'vendeur' },
+        { obj: du?.details?.partenaire, label: 'partenaire' },
+        { obj: du?.details?.prestataire, label: 'prestataire' },
+        { obj: reservation?.partenaire, label: 'partenaire' },
+        { obj: reservation?.prestataire, label: 'prestataire' },
+        { obj: reservation?.fournisseur, label: 'fournisseur' },
+        { obj: reservation?.vendeur, label: 'vendeur' },
+    ];
+
+    for (const { obj, label } of candidats) {
+        if (!obj || typeof obj !== 'object') continue;
+        const numero =
+            obj.numeroReception ||
+            obj.numeroMobileMoney ||
+            obj.telephoneMobileMoney ||
+            obj.mobileMoney ||
+            obj.telephonePaiement ||
+            obj.telephone ||
+            obj.phone ||
+            obj.tel;
+
+        if (numero && String(numero).trim()) {
+            const nom =
+                obj.nomPartenaire ||
+                obj.nomPrestataire ||
+                obj.nomEntreprise ||
+                obj.raisonSociale ||
+                obj.nom ||
+                du?.partenaireNom ||
+                du?.prestataireNom ||
+                reservation?.partenaireNom ||
+                'Partenaire';
+            return {
+                numero: String(numero).trim(),
+                nom: String(nom).trim(),
+                source: label,
+            };
+        }
+    }
+
+    return {
+        numero: NUMERO_KANARI_OFFICIEL,
+        nom: 'Kanari Service (Secours)',
+        source: 'fallback',
+    };
+};
+
 function OptionCard({ actif, onClick, icone, titre, texte, pleine, couleur }) {
     return (
         <button
             type="button"
             onClick={onClick}
-            className={`w-full text-left p-6 rounded-2xl border cursor-pointer transition-all flex items-start gap-4 ${
+            className={`w-full text-left p-5 rounded-2xl border cursor-pointer transition-all flex items-start gap-4 ${
                 pleine ? 'sm:col-span-2' : ''
             } ${
                 actif
@@ -43,9 +113,9 @@ function OptionCard({ actif, onClick, icone, titre, texte, pleine, couleur }) {
             <div className={`w-12 h-12 ${couleur} rounded-xl flex items-center justify-center text-xl font-black flex-shrink-0 shadow-md`}>
                 {icone}
             </div>
-            <div>
+            <div className="min-w-0">
                 <h3 className="font-bold text-white text-base tracking-tight">{titre}</h3>
-                <p className="text-xs text-slate-400 mt-1 leading-relaxed">{texte}</p>
+                <p className="text-xs text-slate-400 mt-1 leading-relaxed break-words">{texte}</p>
             </div>
         </button>
     );
@@ -207,6 +277,29 @@ export default function PaiementPage() {
         return () => { annule = true; };
     }, [reservation, token, cible, cleanDepot, api]);
 
+    const tranches = du?.tranches || du?.echeances || [];
+    const trancheActive = tranches.find((t) => t.id === trancheId) || null;
+    const montantCible = trancheActive?.montant ?? du?.montant;
+    const totalAffichage = montantCible !== undefined && montantCible !== null ? formatFCFA(montantCible) : '—';
+    const portefeuilleSuffisant = Boolean(
+        !cleanDepot && portefeuille && montantCible !== undefined && Number(portefeuille.disponible) >= Number(montantCible)
+    );
+
+    const destinataire = useMemo(
+        () =>
+            extraireDestinataire({
+                isDepot: Boolean(cleanDepot),
+                du,
+                trancheActive,
+                reservation,
+            }),
+        [cleanDepot, du, trancheActive, reservation]
+    );
+
+    const numeroDestinataire = destinataire.numero;
+    const estMultiPartenaires = !cleanDepot && destinataire.source === 'multi';
+    const estPaiementPartenaire = !cleanDepot && !estMultiPartenaires && destinataire.source !== 'fallback';
+
     const terminer = useCallback(() => {
         localStorage.removeItem('selectedServices');
         localStorage.removeItem('reservationPayload');
@@ -214,9 +307,9 @@ export default function PaiementPage() {
         navigate(role === 'fournisseur' ? '/dashboard-fournisseur' : '/dashboard-client');
     }, [navigate]);
 
-    const copierNumeroOfficiel = async () => {
+    const copierNumeroDestinataire = async () => {
         try {
-            await navigator.clipboard.writeText(NUMERO_KANARI_OFFICIEL);
+            await navigator.clipboard.writeText(numeroDestinataire);
             setCopieOk(true);
             setTimeout(() => setCopieOk(false), 2500);
         } catch {
@@ -288,7 +381,12 @@ export default function PaiementPage() {
                 nom: (nomPayer || user.nom || 'Client').trim(),
                 modePaiement: moyenId || 'mobile_money',
                 referenceClient: referenceTx.trim(),
-                messageClient: reservation?.reservationDetails?.notes || `Paiement via ${NUMERO_KANARI_OFFICIEL}`
+                numeroDestinataire,
+                messageClient:
+                    reservation?.reservationDetails?.notes ||
+                    (estMultiPartenaires
+                        ? `Paiement commande multi-partenaires via compte Kanari (${numeroDestinataire})`
+                        : `Paiement direct vers ${destinataire.nom} (${numeroDestinataire})`)
             };
 
             const { data } = await api.post('/api/paiements/mobile-money', payload);
@@ -296,7 +394,9 @@ export default function PaiementPage() {
                 setSuccessMsg(
                     cleanDepot
                         ? 'Dépôt enregistré ! Il sera ajouté à votre portefeuille après vérification par Kanari.'
-                        : 'Paiement enregistré avec succès ! En attente de validation.'
+                        : estMultiPartenaires
+                            ? `Paiement multi-partenaires envoyé vers le compte Kanari (${numeroDestinataire}). En attente de confirmation.`
+                            : `Paiement envoyé vers ${destinataire.nom} (${numeroDestinataire}). En attente de confirmation.`
                 );
                 setTimeout(terminer, 1200);
             } else {
@@ -325,14 +425,6 @@ export default function PaiementPage() {
         );
     }
 
-    const tranches = du?.tranches || du?.echeances || [];
-    const trancheActive = tranches.find((t) => t.id === trancheId) || null;
-    const montantCible = trancheActive?.montant ?? du?.montant;
-    const totalAffichage = montantCible !== undefined && montantCible !== null ? formatFCFA(montantCible) : '—';
-    const portefeuilleSuffisant = Boolean(
-        !cleanDepot && portefeuille && montantCible !== undefined && Number(portefeuille.disponible) >= Number(montantCible)
-    );
-
     const services = reservation?.services || [];
     const reservationDetails = reservation?.reservationDetails || {};
 
@@ -347,13 +439,38 @@ export default function PaiementPage() {
                     >
                         ← Retour
                     </button>
-                    <h1 className="text-3xl md:text-4xl font-black tracking-tight text-white">
-                        Finalisation & Paiement
-                    </h1>
+                    <div className="flex flex-wrap items-center gap-3">
+                        <h1 className="text-3xl md:text-4xl font-black tracking-tight text-white">
+                            Finalisation & Paiement
+                        </h1>
+                        <span
+                            className={`px-3 py-1 rounded-full text-[11px] font-bold border ${
+                                cleanDepot
+                                    ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                                    : estMultiPartenaires
+                                        ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                        : estPaiementPartenaire
+                                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                            : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                            }`}
+                        >
+                            {cleanDepot
+                                ? 'Dépôt portefeuille'
+                                : estMultiPartenaires
+                                    ? 'Commande multi-partenaires'
+                                    : estPaiementPartenaire
+                                        ? 'Paiement direct partenaire'
+                                        : 'Compte de secours'}
+                        </span>
+                    </div>
                     <p className="text-slate-400 mt-1 text-sm">
                         {etat === 'choix_mode'
                             ? 'Choisissez comment vous réglerez cette mission.'
-                            : 'Envoyez le règlement au numéro officiel Kanari puis confirmez avec votre référence.'}
+                            : cleanDepot
+                                ? 'Déposez le montant sur le compte officiel Kanari puis renseignez votre référence.'
+                                : estMultiPartenaires
+                                    ? `Cette commande regroupe plusieurs partenaires : réglez via le compte officiel Kanari (${numeroDestinataire}), qui répartira les parts.`
+                                    : `Envoyez le règlement directement à ${destinataire.nom} (${numeroDestinataire}), puis confirmez avec votre référence.`}
                     </p>
                 </div>
 
@@ -369,7 +486,7 @@ export default function PaiementPage() {
                             <div className="py-10 text-center space-y-5">
                                 <p className="text-base font-bold text-white">
                                     {etat === 'deja' && 'Ce dossier est déjà réglé avec succès.'}
-                                    {etat === 'attente' && 'Votre paiement est en cours de vérification par l’administration Kanari.'}
+                                    {etat === 'attente' && 'Votre paiement est en cours de vérification.'}
                                     {etat === 'direct' && 'Règlement direct avec le prestataire sélectionné.'}
                                     {etat === 'erreur' && (etatMsg || 'Une erreur est survenue.')}
                                 </p>
@@ -393,8 +510,8 @@ export default function PaiementPage() {
                                         onClick={() => setMode('mobile_money')}
                                         icone="📱"
                                         couleur="bg-amber-500/15 text-amber-400 border border-amber-500/30"
-                                        titre="Paiement en ligne via Kanari"
-                                        texte="Mobile Money après validation du bon"
+                                        titre="Paiement Mobile Money"
+                                        texte="Transfert direct après validation du bon"
                                     />
                                     <OptionCard
                                         actif={mode === 'direct_prestataire'}
@@ -480,24 +597,28 @@ export default function PaiementPage() {
                                     </div>
                                 )}
 
-                                <div className="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-400/40 space-y-2">
+                                <div className="mb-6 p-5 rounded-2xl bg-amber-500/10 border border-amber-400/40 space-y-2">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <span className="text-xs font-black uppercase tracking-wider text-amber-300">
-                                            Numéro officiel de réception Kanari
+                                            {cleanDepot
+                                                ? 'Numéro de dépôt Kanari'
+                                                : estMultiPartenaires
+                                                    ? 'Compte central Kanari (multi-partenaires)'
+                                                    : `Numéro de réception — ${destinataire.nom}`}
                                         </span>
                                         <button
                                             type="button"
-                                            onClick={copierNumeroOfficiel}
+                                            onClick={copierNumeroDestinataire}
                                             className="px-3 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 text-xs font-bold transition"
                                         >
                                             {copieOk ? 'Numéro copié' : 'Copier le numéro'}
                                         </button>
                                     </div>
                                     <p className="text-2xl font-black text-yellow-300 tracking-wide">
-                                        {NUMERO_KANARI_OFFICIEL}
+                                        {numeroDestinataire}
                                     </p>
                                     <p className="text-xs text-slate-300">
-                                        Disponible sur : <strong>{OPERATEURS_KANARI.join(' • ')}</strong>. Envoyez le montant exact à ce numéro avant de valider.
+                                        Réseaux compatibles : <strong>{OPERATEURS_KANARI.join(' • ')}</strong>. Envoyez le montant exact à ce numéro avant de valider.
                                     </p>
                                 </div>
 
@@ -505,7 +626,7 @@ export default function PaiementPage() {
                                     {cleanDepot ? 'Déposer de l’argent sur mon portefeuille' : 'Choisissez votre moyen de paiement'}
                                 </h2>
                                 <p className="text-xs text-slate-400 mb-6 leading-relaxed">
-                                    Effectuez le transfert vers <strong>{NUMERO_KANARI_OFFICIEL}</strong>, puis saisissez votre numéro et la référence de transaction.
+                                    Effectuez le transfert vers <strong>{numeroDestinataire}</strong>, puis saisissez votre numéro et la référence de transaction.
                                 </p>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -517,7 +638,7 @@ export default function PaiementPage() {
                                             icone={m.icone}
                                             couleur={m.couleur}
                                             titre={m.nom}
-                                            texte={`${m.description ? `${m.description} — ` : ''}Numéro : ${NUMERO_KANARI_OFFICIEL}`}
+                                            texte={`${m.description ? `${m.description} — ` : ''}Destinataire : ${numeroDestinataire}`}
                                         />
                                     ))}
                                 </div>
@@ -561,7 +682,7 @@ export default function PaiementPage() {
                                             className="w-full bg-[#070b12] border border-slate-700/80 rounded-xl px-4 py-3.5 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition text-sm"
                                         />
                                         <p className="text-[11px] text-slate-500 mt-1.5">
-                                            Obligatoire : l’administration vérifie cette référence sur le compte {NUMERO_KANARI_OFFICIEL}.
+                                            Obligatoire : la référence sert à vérifier le transfert vers {destinataire.nom} ({numeroDestinataire}).
                                         </p>
                                     </div>
                                 </div>
@@ -603,8 +724,8 @@ export default function PaiementPage() {
                                 <span className="text-3xl font-black text-yellow-400 tracking-tight block drop-shadow">
                                     {totalAffichage}
                                 </span>
-                                <span className="text-[11px] text-slate-400 mt-1 block">
-                                    Vers {NUMERO_KANARI_OFFICIEL}
+                                <span className="text-[11px] text-slate-300 mt-1 block font-medium">
+                                    {destinataire.nom} • {numeroDestinataire}
                                 </span>
                             </div>
 
