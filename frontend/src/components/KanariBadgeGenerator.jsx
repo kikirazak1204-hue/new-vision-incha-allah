@@ -235,23 +235,54 @@ function resolveUserOwnModelKey(user) {
   return 'client';
 }
 
+const GENERIC_ROLE_LABELS = new Set([
+  'partenaire',
+  'partenaires',
+  'partenaire kanari',
+  'prestataire',
+  'prestataires',
+  'fournisseur',
+  'fournisseurs',
+  'client',
+  'clients',
+  'admin',
+  'administrateur',
+  'administratrice',
+  'administration',
+  'administration kanari',
+  'membre',
+  'membres',
+  'membre kanari',
+]);
+
+function normalizeServiceLabel(val) {
+  if (typeof val !== 'string') return '';
+
+  const label = val.trim();
+  if (!label || GENERIC_ROLE_LABELS.has(label.toLocaleLowerCase('fr'))) {
+    return '';
+  }
+
+  return label;
+}
+
 function extractExactUserService(user) {
   if (!user) return '';
 
   const candidates = [
+    user.servicePrincipal,
+    user.service_principal,
     user.profilFournisseur?.serviceFournisseur?.nom,
     user.serviceFournisseur?.nom,
     user.serviceNom,
     user.service,
     user.metier,
-    user.profilFournisseur?.nomEntreprise,
     user.category,
   ];
 
   for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim()) {
-      return candidate.trim();
-    }
+    const normalized = normalizeServiceLabel(candidate);
+    if (normalized) return normalized;
   }
 
   return '';
@@ -343,6 +374,10 @@ export default function KanariBadgeGenerator({ user, token }) {
     () => extractExactUserService(user),
     [user]
   );
+
+  // Le secours n'apparaît que sur les badges des partenaires sans service renseigné.
+  const serviceDisplayLabel =
+    exactService || (userModelKey === 'partenaire' ? 'Service non renseigné' : '');
 
   const phoneNumber = useMemo(() => {
     const rawPhone = String(
@@ -543,12 +578,12 @@ export default function KanariBadgeGenerator({ user, token }) {
 
         let cursorY = isVertical ? 205 : 208;
 
-        if (exactService) {
+        if (serviceDisplayLabel) {
           ctx.fillStyle = selectedTheme.accent;
           ctx.font = 'bold 21px sans-serif';
           drawTextFit(
             ctx,
-            `SERVICE : ${exactService.toUpperCase()}`,
+            `SERVICE : ${serviceDisplayLabel.toUpperCase()}`,
             52,
             cursorY,
             width - 110,
@@ -646,10 +681,10 @@ export default function KanariBadgeGenerator({ user, token }) {
         ctx.fillText(`Rôle : ${lockedRole}`, 52, lineY);
         lineY += 46;
 
-        if (exactService) {
+        if (serviceDisplayLabel) {
           drawTextFit(
             ctx,
-            `Service exercé : ${exactService}`,
+            `Service exercé : ${serviceDisplayLabel}`,
             52,
             lineY,
             width - 104,
@@ -1140,12 +1175,12 @@ export default function KanariBadgeGenerator({ user, token }) {
                   }`}
                 >
                   <div className="min-w-0 flex-1">
-                    {exactService && (
+                    {serviceDisplayLabel && (
                       <div
                         className="text-[11px] font-extrabold uppercase tracking-wider"
                         style={{ color: selectedTheme.accent }}
                       >
-                        Service : {exactService}
+                        Service : {serviceDisplayLabel}
                       </div>
                     )}
 
@@ -1263,9 +1298,9 @@ export default function KanariBadgeGenerator({ user, token }) {
                           {lockedRole}
                         </span>
 
-                        {exactService && (
+                        {serviceDisplayLabel && (
                           <span className="text-slate-200">
-                            {' '}• Service : <strong>{exactService}</strong>
+                            {' '}• Service : <strong>{serviceDisplayLabel}</strong>
                           </span>
                         )}
                       </div>

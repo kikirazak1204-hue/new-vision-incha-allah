@@ -1,5 +1,25 @@
 const { BadgeOrder, User, Fournisseur, Service } = require('../models');
 
+const GENERIC_ROLE_LABELS = new Set([
+  'partenaire',
+  'prestataire',
+  'fournisseur',
+  'client',
+  'admin',
+  'administrateur',
+  'membre',
+  'membre kanari',
+  'partenaire kanari',
+]);
+
+function normalizeServiceLabel(value) {
+  if (typeof value !== 'string') return '';
+  const clean = value.trim();
+  if (!clean) return '';
+  if (GENERIC_ROLE_LABELS.has(clean.toLowerCase())) return '';
+  return clean;
+}
+
 function parseActivities(rawInput, fallbackText = '') {
   const items = [];
 
@@ -26,7 +46,9 @@ function parseActivities(rawInput, fallbackText = '') {
 
   const seen = new Set();
   return items.filter((it) => {
-    const key = it.toLowerCase();
+    const clean = normalizeServiceLabel(it);
+    if (!clean) return false;
+    const key = clean.toLowerCase();
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -36,19 +58,22 @@ function parseActivities(rawInput, fallbackText = '') {
 function extractExactService(order, profil, service) {
   const candidates = [
     service?.nom,
+    order?.servicePrincipal,
+    order?.service_principal,
     order?.serviceNom,
     order?.metier,
+    profil?.servicePrincipal,
+    profil?.service_principal,
     profil?.serviceNom,
     profil?.metier,
     order?.category,
-    profil?.nomEntreprise,
   ];
 
   for (const val of candidates) {
-    if (typeof val === 'string' && val.trim()) {
-      return val.trim();
-    }
+    const clean = normalizeServiceLabel(val);
+    if (clean) return clean;
   }
+
   return null;
 }
 
@@ -123,8 +148,11 @@ const verifyBadgeByKanariId = async (req, res) => {
       kanariId: order.kanariId,
       fullName:
         order.fullName || user?.nom || profil?.nomEntreprise || 'Membre Kanari',
+      nomEntreprise: profil?.nomEntreprise || null,
       accountType: resolvedAccountType,
       badgeRole: order.badgeRole || null,
+      servicePrincipal: exactService,
+      service_principal: exactService,
       serviceNom: exactService,
       metier: exactService,
       category: exactService,
