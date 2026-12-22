@@ -184,6 +184,9 @@ const repairDatabase = async () => {
             INDEX idx_badge_orders_paid (badgePaid),
             INDEX idx_badge_orders_status (status)
         );`,
+        "ALTER TABLE messages ADD COLUMN produitId INT NULL;",
+        "ALTER TABLE messages ADD COLUMN fournisseurId INT NULL;",
+        "ALTER TABLE messages ADD COLUMN clientId INT NULL;",
         "ALTER TABLE produits ADD COLUMN categorie VARCHAR(255);",
         "ALTER TABLE produits ADD COLUMN quantite INT DEFAULT 0;",
         "ALTER TABLE produits ADD COLUMN images TEXT NULL;",
@@ -318,8 +321,15 @@ const startServer = async () => {
 
         await repairDatabase();
 
-        await sequelize.sync();
-        console.log('✅ Base de données synchronisée.');
+        try {
+            await sequelize.sync();
+            console.log('✅ Base de données synchronisée.');
+        } catch (syncErr) {
+            console.warn(
+                '⚠️ sequelize.sync() a rencontré un avertissement :',
+                syncErr?.original?.sqlMessage || syncErr.message
+            );
+        }
 
         app.listen(PORT, () => {
             console.log(`🚀 Serveur en écoute sur le port ${PORT}`);
