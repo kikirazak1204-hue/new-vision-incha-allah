@@ -47,8 +47,18 @@ if (!fs.existsSync(uploadDir)) {
 // ==========================================
 // 1. MIDDLEWARES DE SÉCURITÉ & PARSING
 // ==========================================
+const allowedOrigins = (process.env.CLIENT_URL || '')
+    .split(',')
+    .map(origin => origin.trim())
+    .filter(Boolean);
+
 app.use(cors({
-    origin: process.env.CLIENT_URL || '*',
+    origin: (origin, callback) => {
+        if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
+            return callback(null, true);
+        }
+        return callback(new Error(`Origine CORS non autorisée : ${origin}`));
+    },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
     allowedHeaders: ['Content-Type', 'Authorization']
 }));
@@ -115,7 +125,7 @@ if (fs.existsSync(badgeOrdersRoutePath)) {
 // ==========================================
 // 5. GESTION DES ROUTES INEXISTANTES (404)
 // ==========================================
-app.use((req, res, next) => {
+app.use((req, res) => {
     res.status(404).json({
         error: `La route demandée ${req.originalUrl} n'existe pas sur ce serveur.`
     });
@@ -250,7 +260,12 @@ const repairDatabase = async () => {
         try {
             await sequelize.query(q);
         } catch (error) {
-            // Ignore les erreurs de colonnes déjà existantes
+            const msg = String(error?.original?.code || error?.code || error?.message || '');
+            const isExpectedSchemaNoise =
+                /ER_DUP_FIELDNAME|ER_DUP_KEYNAME|ER_TABLE_EXISTS_ERROR|Duplicate column|already exists/i.test(msg);
+            if (!isExpectedSchemaNoise) {
+                console.warn('⚠️ repairDatabase ignoré :', q.slice(0, 60), '->', msg);
+            }
         }
     }
     console.log("✅ Vérification des colonnes terminée.");
@@ -261,6 +276,7 @@ const repairDatabase = async () => {
 // ==========================================
 const INTERVALLE_JOB_MS = 60 * 60 * 1000; // 1 heure
 let intervalleJobBons = null;
+let intervalleJobAbonnements = null;
 
 const demarrerJobAutoValidation = () => {
     setTimeout(() => {
@@ -276,14 +292,18 @@ const demarrerJobAutoValidation = () => {
     }, INTERVALLE_JOB_MS);
 
     setTimeout(() => {
-        runCreerVisitesAbonnements().catch(err => console.error('[abonnements] Erreur passage initial :', err.message));
+        runCreerVisitesAbonnements().catch(err =>
+            console.error('[abonnements] Erreur passage initial :', err.message)
+        );
     }, 20_000);
 
-    setInterval(() => {
-        runCreerVisitesAbonnements().catch(err => console.error('[abonnements] Erreur passage planifié :', err.message));
+    intervalleJobAbonnements = setInterval(() => {
+        runCreerVisitesAbonnements().catch(err =>
+            console.error('[abonnements] Erreur passage planifié :', err.message)
+        );
     }, INTERVALLE_JOB_MS);
 
-    console.log(`⏱️ Jobs automatiques planifiés.`);
+    console.log('⏱️ Jobs automatiques planifiés.');
 };
 
 // ==========================================
@@ -317,6 +337,7 @@ startServer();
 process.on('SIGINT', async () => {
     console.log('\nFermeture du serveur et des connexions DB...');
     if (intervalleJobBons) clearInterval(intervalleJobBons);
+    if (intervalleJobAbonnements) clearInterval(intervalleJobAbonnements);
     await sequelize.close();
     process.exit(0);
 });
