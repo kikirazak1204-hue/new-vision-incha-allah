@@ -76,7 +76,7 @@ import FicheUtilisateur360 from './components/admin/FicheUtilisateur360';
 const API_BASE_URL = (
   import.meta.env?.VITE_API_URL ||
   process.env.REACT_APP_API_URL ||
-  'https://incha-allah-v2.onrender.com'
+  'https://newvision-backend.onrender.com'
 ).replace(/\/+$/, '');
 
 function hasAdminPrivileges(user) {
@@ -280,6 +280,27 @@ function AdminBadgeOrdersRoute() {
 
 function AdminLiveDispatchRoute() {
   return <AdminLiveDispatch />;
+}
+
+/**
+ * Widget de géolocalisation discret en coin (même charte #061A3A / #F2B632,
+ * sans bandeau rose pleine largeur, tout en neutralisant d'éventuelles classes
+ * roses injectées par GlobalLocationBar).
+ */
+function CornerGeoWidget() {
+  return (
+    <div className="pointer-events-none fixed right-3 top-[72px] z-30 flex justify-end sm:right-6">
+      <div
+        className="pointer-events-auto inline-flex max-w-[260px] items-center gap-1.5 rounded-full border border-[#F2B632]/35 bg-[#061A3A]/95 px-2.5 py-1 text-[11px] font-semibold text-white shadow-md backdrop-blur-md [&_a]:text-[#F2B632] [&_button]:rounded-full [&_button]:border-0 [&_button]:bg-white/10 [&_button]:px-2 [&_button]:py-0.5 [&_button]:text-[10px] [&_button]:font-bold [&_button]:text-white [&_button:hover]:bg-[#F2B632] [&_button:hover]:text-[#061A3A] [&_div]:!bg-transparent [&_div]:!border-0 [&_div]:!p-0 [&_div]:!text-white [&_span]:!text-amber-100/90 [&_[class*='bg-pink']]:!bg-transparent [&_[class*='bg-rose']]:!bg-transparent [&_[class*='text-pink']]:!text-[#F2B632] [&_[class*='text-rose']]:!text-[#F2B632]"
+        title="Géolocalisation Kanari"
+      >
+        <MapPin size={12} className="shrink-0 text-[#F2B632]" />
+        <div className="min-w-0 truncate">
+          <GlobalLocationBar />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function PremiumNavbar() {
@@ -554,7 +575,7 @@ function MobileBottomNav() {
   return (
     <nav
       aria-label="Navigation rapide mobile"
-      className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden"
     >
       <div className="mx-auto grid max-w-md grid-cols-4">
         <NavLink to="/" end className={itemClass}>
@@ -595,10 +616,10 @@ export default function App() {
         <NavigationProvider>
           <div className="min-h-screen bg-[#F4F6F9] pb-16 font-sans text-slate-900 antialiased selection:bg-[#F2B632]/30 selection:text-[#061A3A] lg:pb-0">
             <PremiumNavbar />
-            <GlobalLocationBar />
+            <CornerGeoWidget />
             <NotificationsInit />
 
-            <main className="mx-auto w-full max-w-7xl px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
+            <main className="mx-auto w-full max-w-7xl px-3 pt-10 pb-4 sm:px-6 sm:pt-11 sm:pb-6 lg:px-8">
               <Routes>
                 <Route path="/" element={<Accueil />} />
                 <Route path="/a-propos" element={<AProposPage />} />
