@@ -1,10 +1,11 @@
-
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { usePanier } from '../../context/PanierContext';
 import { creerCommande } from '../../util/paiementsApi';
 
-const API_URL = import.meta.env?.VITE_API_URL || 'http://localhost:5000';
+const API_URL = (
+  import.meta.env?.VITE_API_URL || 'https://newvision-backend.onrender.com'
+).replace(/\/+$/, '');
 
 const getImageUrl = (imageSrc) => {
   if (!imageSrc || typeof imageSrc !== 'string') return null;
@@ -75,6 +76,7 @@ export default function PanierPage() {
   const [telephone, setTelephone] = useState('');
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState('');
+  const [brokenImages, setBrokenImages] = useState({});
 
   const tauxConversion = {
     FCFA: 1,
@@ -89,18 +91,14 @@ export default function PanierPage() {
   };
 
   const formatPrix = (prixEnFCFA) => {
-    const montant =
-      (Number(prixEnFCFA) || 0) * tauxConversion[devise];
+    const montant = (Number(prixEnFCFA) || 0) * tauxConversion[devise];
 
     return devise === 'FCFA'
       ? `${Math.round(montant).toLocaleString('fr-FR')} FCFA`
       : `${montant.toFixed(2)} ${symbolesDevise[devise]}`;
   };
 
-  const totalUnites = panier.reduce(
-    (acc, item) => acc + getItemQty(item),
-    0
-  );
+  const totalUnites = panier.reduce((acc, item) => acc + getItemQty(item), 0);
 
   const handleProcederPaiement = async () => {
     if (!panier.length || envoi) return;
@@ -119,9 +117,9 @@ export default function PanierPage() {
       const r = await creerCommande({
         produits: panier.map((item, idx) => ({
           produitId:
+            item.produitId ||
             item.id ||
             item._id ||
-            item.produitId ||
             getItemIdentifier(item, idx),
           quantite: getItemQty(item),
         })),
@@ -250,32 +248,33 @@ export default function PanierPage() {
                 const lineTotal = unitPrice * qty;
 
                 const rawImage =
-                  item.image ||
-                  item.photo ||
-                  item.imageUrl ||
-                  item.image_url;
+                  item.image || item.photo || item.imageUrl || item.image_url;
 
                 const fullImageUrl = getImageUrl(rawImage);
+                const imageKey = `${String(itemId)}-${idx}`;
+                const showImage = Boolean(fullImageUrl) && !brokenImages[imageKey];
 
                 return (
                   <article
-                    key={`${String(itemId)}-${idx}`}
+                    key={imageKey}
                     className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-[#d8b86a]/70 sm:p-5"
                   >
                     <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                       <div className="flex min-w-0 items-center gap-4">
                         <div className="relative flex h-24 w-24 flex-shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-slate-100 bg-[#f5f7fa]">
-                          {fullImageUrl && (
+                          {showImage ? (
                             <img
                               src={fullImageUrl}
                               alt={item.nom || 'Produit'}
                               className="h-full w-full object-cover"
-                              onError={(e) => {
-                                e.currentTarget.style.display = 'none';
-                              }}
+                              onError={() =>
+                                setBrokenImages((prev) => ({
+                                  ...prev,
+                                  [imageKey]: true,
+                                }))
+                              }
                             />
-                          )}
-                          {!fullImageUrl && (
+                          ) : (
                             <span className="text-3xl">📦</span>
                           )}
                         </div>
@@ -313,9 +312,7 @@ export default function PanierPage() {
                           <button
                             type="button"
                             aria-label="Augmenter la quantité"
-                            onClick={() =>
-                              modifierQuantite(itemId, qty + 1)
-                            }
+                            onClick={() => modifierQuantite(itemId, qty + 1)}
                             className="flex h-9 w-9 items-center justify-center rounded-lg font-bold text-[#10233f] transition hover:bg-[#e8edf4]"
                           >
                             +
@@ -358,15 +355,14 @@ export default function PanierPage() {
                   <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-[#d8b86a]">
                     Commande
                   </p>
-                  <h3 className="mt-1 text-lg font-black">
-                    Récapitulatif
-                  </h3>
+                  <h3 className="mt-1 text-lg font-black">Récapitulatif</h3>
                 </div>
 
                 <div className="space-y-5 p-6">
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-slate-500">
-                      Sous-total ({totalUnites} article{totalUnites > 1 ? 's' : ''})
+                      Sous-total ({totalUnites} article
+                      {totalUnites > 1 ? 's' : ''})
                     </span>
                     <span className="font-bold text-[#10233f]">
                       {formatPrix(totalPanier)}
@@ -414,9 +410,7 @@ export default function PanierPage() {
 
                   <div className="border-t border-slate-200 pt-5">
                     <div className="flex items-center justify-between">
-                      <span className="font-bold text-[#10233f]">
-                        Total
-                      </span>
+                      <span className="font-bold text-[#10233f]">Total</span>
                       <span className="text-xl font-black text-[#a4853e]">
                         {formatPrix(totalPanier)}
                       </span>

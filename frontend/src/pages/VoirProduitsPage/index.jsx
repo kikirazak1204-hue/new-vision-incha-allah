@@ -1,16 +1,16 @@
 ﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, Package, ShoppingCart, Loader2, Search, X,
-  CheckCircle2, AlertCircle, RefreshCw, SlidersHorizontal, Eye,
-  ImageOff, Sparkles, ChevronRight, ChevronLeft, Flame, MessageSquare
+  ArrowLeft, ArrowRight, Search, ShoppingBag, ShoppingCart, Moon, Sun,
+  Heart, Eye, MessageCircle, ChevronLeft, ChevronRight, X, SlidersHorizontal,
+  Sparkles, ShieldCheck, Truck, RefreshCw, ImageOff, Plus, Minus,
+  CheckCircle2, AlertCircle, Package, Store, Flame, Grid2X2, ListFilter
 } from 'lucide-react';
 import { usePanier } from '../../context/PanierContext';
 import DrawerMessagePartenaire from '../../components/DrawerMessagePartenaire';
 
-const API_BASE = (
-  import.meta.env.VITE_API_URL || 'https://newvision-backend.onrender.com'
-).replace(/\/api\/?$/i, '').replace(/\/+$/, '');
+const API_BASE = (import.meta.env.VITE_API_URL || 'https://newvision-backend.onrender.com')
+  .replace(/\/api\/?$/i, '').replace(/\/+$/, '');
 
 function getAuthSession() {
   try {
@@ -18,139 +18,84 @@ function getAuthSession() {
     const rawUser = localStorage.getItem('user');
     const user = rawUser ? JSON.parse(rawUser) : null;
     return { token, userId: user?.id ?? null };
-  } catch {
-    return { token: '', userId: null };
+  } catch { return { token: '', userId: null }; }
+}
+
+function getProductKey(product, index = 0) {
+  return String(product?.id ?? product?._id ?? product?.produitId ?? product?.code ?? product?.sku ?? product?.nom ?? `prod-${index}`);
+}
+
+function resolveImage(value) {
+  if (!value) return '';
+  if (typeof value === 'object') {
+    value = value.url ?? value.src ?? value.path ?? value.imageUrl ?? value.secure_url ?? value.location ?? '';
   }
-}
-
-function getProductKey(product, fallbackIndex = 0) {
-  const raw =
-    product?.id ??
-    product?._id ??
-    product?.produitId ??
-    product?.code ??
-    product?.sku ??
-    product?.nom ??
-    `prod-${fallbackIndex}`;
-  return String(raw).trim();
-}
-
-function getImageUrl(image) {
-  if (!image) return '';
-  const raw = String(image).trim();
+  if (typeof value !== 'string') return '';
+  const raw = value.trim();
+  if (!raw) return '';
   if (/^(https?:|data:|blob:)/i.test(raw)) return raw;
-  const cleanPath = raw.replace(/^\/+/, '');
-  if (cleanPath.startsWith('uploads/')) {
-    return `${API_BASE}/${cleanPath}`;
-  }
-  return `${API_BASE}/uploads/${cleanPath}`;
+  const clean = raw.replace(/^\/+/, '');
+  return clean.startsWith('uploads/') ? `${API_BASE}/${clean}` : `${API_BASE}/uploads/${clean}`;
+}
+
+// Accepte plusieurs formats courants renvoyés par les API : images[], photos[], galerie[], etc.
+function getProductImages(product) {
+  if (!product) return [];
+  const candidates = [
+    product.images, product.photos, product.galerie, product.gallery,
+    product.medias, product.fichiers, product.imageUrls, product.pictures,
+    product.image, product.photo, product.imageUrl, product.urlImage, product.cover
+  ];
+  const result = [];
+  const add = item => {
+    if (Array.isArray(item)) { item.forEach(add); return; }
+    const url = resolveImage(item);
+    if (url && !result.includes(url)) result.push(url);
+  };
+  candidates.forEach(add);
+  return result;
 }
 
 function formatPrice(price) {
   const value = Number(String(price ?? '').replace(/[^\d.-]/g, ''));
-  return Number.isFinite(value) && value > 0
-    ? `${value.toLocaleString('fr-FR')} FCFA`
-    : 'Prix Ã  confirmer';
+  return Number.isFinite(value) && value > 0 ? `${value.toLocaleString('fr-FR')} FCFA` : 'Prix à confirmer';
 }
 
-function ProductImage({ product, className = '' }) {
+function ProductVisual({ product, className = '', imageIndex = 0, onImageError }) {
+  const images = getProductImages(product);
   const [failed, setFailed] = useState(false);
-  const src = getImageUrl(product.image || product.photo || product.imageUrl);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [src]);
-
-  if (!src || failed) {
-    return (
-      <div className={`flex items-center justify-center bg-gradient-to-br from-[#EEF4FB] to-[#FFF7E5] text-[#123D72] ${className}`}>
-        <div className="flex flex-col items-center gap-2">
-          <ImageOff size={32} strokeWidth={1.6} />
-          <span className="text-xs font-semibold text-slate-500">Photo non disponible</span>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <img
-      src={src}
-      alt={product.nom || 'Produit Kanari'}
-      loading="lazy"
-      onError={() => {
-        console.warn('Image produit introuvable :', src);
-        setFailed(true);
-      }}
-      className={`object-cover transition-transform duration-700 ease-out group-hover:scale-105 ${className}`}
-    />
+  const src = images[imageIndex] || images[0] || '';
+  useEffect(() => setFailed(false), [src]);
+  if (!src || failed) return (
+    <div className={`flex h-full w-full items-center justify-center bg-gradient-to-br from-[#edf2f8] to-[#fff7e5] text-[#16345c] ${className}`}>
+      <div className="flex flex-col items-center gap-2"><ImageOff size={30} strokeWidth={1.5}/><span className="text-xs font-semibold">Photo non disponible</span></div>
+    </div>
   );
+  return <img src={src} alt={product?.nom || 'Produit Kanari'} loading="lazy" onError={() => { setFailed(true); onImageError?.(src); }} className={`h-full w-full object-cover ${className}`}/>;
 }
 
-function ProductCard({ product, index, onOpen, onAdd, adding, compact = false }) {
+function ProductCard({ product, index, onOpen, onAdd, adding, dark, onFavorite, favorite }) {
+  const images = getProductImages(product);
+  const [imageIndex, setImageIndex] = useState(0);
   const id = getProductKey(product, index);
+  useEffect(() => setImageIndex(0), [id, images.length]);
+  const stop = fn => event => { event.stopPropagation(); fn?.(event); };
   return (
-    <article
-      className={`kanari-product-card group flex h-full cursor-pointer flex-col overflow-hidden rounded-[1.65rem] border border-slate-200 bg-white shadow-[0_8px_28px_rgba(6,26,58,0.06)] transition-all duration-300 hover:-translate-y-1 hover:border-[#F2B632] hover:shadow-[0_18px_45px_rgba(6,26,58,0.13)] ${
-        compact ? 'w-64 shrink-0 sm:w-72' : ''
-      }`}
-      style={{ animationDelay: `${Math.min(index * 65, 450)}ms` }}
-      onClick={() => onOpen(product)}
-      onKeyDown={event => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          onOpen(product);
-        }
-      }}
-      role="button"
-      tabIndex={0}
-      aria-label={`Voir les dÃ©tails de ${product.nom || 'ce produit'}`}
-    >
-      <div className="relative h-52 overflow-hidden bg-slate-100 sm:h-56">
-        <ProductImage product={product} className="h-full w-full" />
-        <div className="absolute left-3 top-3 rounded-full border border-white/70 bg-white/95 px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wide text-[#061A3A] shadow-sm">
-          {product.categorie || 'Produit'}
-        </div>
-        <button
-          type="button"
-          aria-label={`Voir ${product.nom}`}
-          onClick={event => {
-            event.stopPropagation();
-            onOpen(product);
-          }}
-          className="absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#061A3A] shadow-lg transition hover:scale-110 hover:bg-[#F2B632]"
-        >
-          <Eye size={18} />
-        </button>
+    <article onClick={() => onOpen(product)} onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && onOpen(product)} role="button" tabIndex={0}
+      className={`group flex h-full cursor-pointer flex-col overflow-hidden rounded-[24px] border transition-all duration-300 hover:-translate-y-1.5 hover:shadow-2xl ${dark ? 'border-white/10 bg-[#10213b] text-white shadow-black/20 hover:border-[#d9ad4d]/60' : 'border-slate-200/80 bg-white text-[#10213b] shadow-[0_10px_35px_rgba(9,29,58,.06)] hover:border-[#d9ad4d]/70'}`}>
+      <div className="relative aspect-[1/1.08] overflow-hidden bg-slate-100">
+        <ProductVisual product={product} imageIndex={imageIndex} className="transition-transform duration-700 group-hover:scale-105"/>
+        <div className="absolute left-3 top-3 rounded-full border border-white/60 bg-white/90 px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#10213b] shadow-sm backdrop-blur">{product.categorie || 'Sélection'}</div>
+        <button type="button" aria-label="Ajouter aux favoris" onClick={stop(() => onFavorite(id))} className={`absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full shadow-md backdrop-blur transition ${favorite ? 'bg-[#d9ad4d] text-[#10213b]' : 'bg-white/90 text-slate-600 hover:text-rose-500'}`}><Heart size={17} fill={favorite ? 'currentColor' : 'none'}/></button>
+        {images.length > 1 && <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-1.5 rounded-full bg-black/35 px-2.5 py-1.5 backdrop-blur">{images.slice(0, 5).map((_, i) => <button key={i} type="button" aria-label={`Voir photo ${i + 1}`} onClick={stop(() => setImageIndex(i))} className={`h-1.5 rounded-full transition-all ${i === imageIndex ? 'w-5 bg-white' : 'w-1.5 bg-white/60'}`}/>)}</div>}
+        <button type="button" onClick={stop(() => onOpen(product))} className="absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#10213b] shadow-lg transition hover:scale-110 hover:bg-[#d9ad4d]" aria-label="Voir le produit"><Eye size={18}/></button>
       </div>
-
       <div className="flex flex-1 flex-col p-4 sm:p-5">
-        <h2 className="line-clamp-1 text-lg font-extrabold text-[#061A3A]">
-          {product.nom || 'Produit sans nom'}
-        </h2>
-
-        <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
-          <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Prix</p>
-            <p className="mt-0.5 text-base font-black text-[#123D72] sm:text-lg">
-              {formatPrice(product.prix)}
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={adding === id}
-            onClick={event => {
-              event.stopPropagation();
-              onAdd(product, index);
-            }}
-            className="inline-flex min-h-[46px] shrink-0 items-center justify-center gap-2 rounded-xl bg-[#F2B632] px-4 py-3 text-sm font-extrabold text-[#061A3A] shadow-md shadow-amber-500/15 transition hover:-translate-y-0.5 hover:bg-[#E5A91F] active:scale-95 disabled:cursor-wait disabled:opacity-70"
-          >
-            {adding === id ? (
-              <Loader2 size={18} className="animate-spin" />
-            ) : (
-              <ShoppingCart size={18} />
-            )}
-            <span>{adding === id ? 'Ajoutâ€¦' : 'Ajouter'}</span>
-          </button>
+        <p className={`mb-1 text-[10px] font-bold uppercase tracking-[.16em] ${dark ? 'text-[#d9ad4d]' : 'text-[#9a7427]'}`}>{product.marque || product.fournisseur?.nom || 'Boutique partenaire'}</p>
+        <h3 className="line-clamp-2 min-h-[44px] text-[15px] font-extrabold leading-snug">{product.nom || 'Produit sans nom'}</h3>
+        <div className={`mt-auto flex items-end justify-between gap-2 border-t pt-4 ${dark ? 'border-white/10' : 'border-slate-100'}`}>
+          <div className="min-w-0"><p className={`text-[9px] font-bold uppercase tracking-widest ${dark ? 'text-slate-400' : 'text-slate-400'}`}>Prix</p><p className={`mt-1 text-sm font-black sm:text-base ${dark ? 'text-[#f0c96d]' : 'text-[#173b69]'}`}>{formatPrice(product.prix)}</p></div>
+          <button type="button" disabled={adding === id} onClick={stop(() => onAdd(product, index))} className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl bg-[#d9ad4d] px-3.5 py-2.5 text-xs font-black text-[#10213b] transition hover:bg-[#edc96e] active:scale-95 disabled:opacity-60"><ShoppingBag size={16}/><span>{adding === id ? 'Ajout…' : 'Ajouter'}</span></button>
         </div>
       </div>
     </article>
@@ -162,7 +107,6 @@ export default function VoirProduits() {
   const { ajouterAuPanier, nombreArticles = 0 } = usePanier();
   const carouselRef = useRef(null);
   const { token, userId } = useMemo(() => getAuthSession(), []);
-
   const [produits, setProduits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -170,478 +114,141 @@ export default function VoirProduits() {
   const [sort, setSort] = useState('recent');
   const [categorieActive, setCategorieActive] = useState('toutes');
   const [selectedProduct, setSelectedProduct] = useState(null);
+  const [activeImage, setActiveImage] = useState(0);
   const [chatProduct, setChatProduct] = useState(null);
   const [addingId, setAddingId] = useState('');
   const [notice, setNotice] = useState(null);
+  const [dark, setDark] = useState(() => { try { return localStorage.getItem('kanari-boutique-theme') === 'dark'; } catch { return false; } });
+  const [favorites, setFavorites] = useState([]);
+  const [view, setView] = useState('grid');
 
+  useEffect(() => { try { localStorage.setItem('kanari-boutique-theme', dark ? 'dark' : 'light'); } catch {} }, [dark]);
   const fetchProduits = useCallback(async () => {
-    setLoading(true);
-    setError('');
+    setLoading(true); setError('');
     try {
       const response = await fetch(`${API_BASE}/api/produits`);
       if (!response.ok) throw new Error('Impossible de charger le catalogue pour le moment.');
       const data = await response.json();
-      const list = Array.isArray(data) ? data : (Array.isArray(data.data) ? data.data : []);
+      const list = Array.isArray(data) ? data : Array.isArray(data.data) ? data.data : Array.isArray(data.produits) ? data.produits : [];
       setProduits(list);
-    } catch (err) {
-      console.error('Erreur chargement produits :', err);
-      setError(err.message || 'Une erreur est survenue lors du chargement.');
-    } finally {
-      setLoading(false);
-    }
+    } catch (err) { console.error('Erreur chargement produits :', err); setError(err.message || 'Une erreur est survenue.'); }
+    finally { setLoading(false); }
   }, []);
-
+  useEffect(() => { fetchProduits(); }, [fetchProduits]);
+  useEffect(() => { if (!notice) return; const t = window.setTimeout(() => setNotice(null), 3000); return () => window.clearTimeout(t); }, [notice]);
   useEffect(() => {
-    fetchProduits();
-  }, [fetchProduits]);
-
-  useEffect(() => {
-    if (!notice) return undefined;
-    const timeout = window.setTimeout(() => setNotice(null), 2600);
-    return () => window.clearTimeout(timeout);
-  }, [notice]);
-
-  useEffect(() => {
-    if (!selectedProduct && !chatProduct) return undefined;
-    const onKeyDown = event => {
-      if (event.key === 'Escape') {
-        if (chatProduct) setChatProduct(null);
-        else setSelectedProduct(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    document.body.style.overflow = 'hidden';
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = '';
-    };
+    if (!selectedProduct && !chatProduct) return;
+    const onKey = e => { if (e.key === 'Escape') { if (chatProduct) setChatProduct(null); else setSelectedProduct(null); } };
+    window.addEventListener('keydown', onKey); document.body.style.overflow = 'hidden';
+    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = ''; };
   }, [selectedProduct, chatProduct]);
 
-  const categories = useMemo(() => {
-    const set = new Set(produits.map(p => p.categorie).filter(Boolean));
-    return ['toutes', ...Array.from(set)];
-  }, [produits]);
-
-  const produitsVedettes = useMemo(() => produits.slice(0, 8), [produits]);
-
-  const produitsFiltres = useMemo(() => {
+  const categories = useMemo(() => ['toutes', ...new Set(produits.map(p => p.categorie).filter(Boolean))], [produits]);
+  const featured = useMemo(() => produits.filter(p => p.vedette || p.featured || p.enVedette).slice(0, 8).concat(produits.filter(p => !(p.vedette || p.featured || p.enVedette)).slice(0, Math.max(0, 8 - produits.filter(p => p.vedette || p.featured || p.enVedette).length))), [produits]);
+  const filtered = useMemo(() => {
     const term = search.trim().toLocaleLowerCase('fr');
-    const filtered = produits.filter(product => {
-      const matchCat = categorieActive === 'toutes' || product.categorie === categorieActive;
-      const name = String(product.nom || '').toLocaleLowerCase('fr');
-      const cat = String(product.categorie || '').toLocaleLowerCase('fr');
-      const matchTerm = !term || name.includes(term) || cat.includes(term);
-      return matchCat && matchTerm;
-    });
-
-    if (sort === 'price-asc') {
-      filtered.sort((a, b) => Number(a.prix || 0) - Number(b.prix || 0));
-    } else if (sort === 'price-desc') {
-      filtered.sort((a, b) => Number(b.prix || 0) - Number(a.prix || 0));
-    } else {
-      filtered.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-    }
-    return filtered;
+    const list = produits.filter(p => (categorieActive === 'toutes' || p.categorie === categorieActive) && (!term || `${p.nom || ''} ${p.categorie || ''} ${p.description || ''} ${p.marque || ''}`.toLocaleLowerCase('fr').includes(term)));
+    if (sort === 'price-asc') list.sort((a,b) => Number(a.prix || 0) - Number(b.prix || 0));
+    else if (sort === 'price-desc') list.sort((a,b) => Number(b.prix || 0) - Number(a.prix || 0));
+    else list.sort((a,b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    return list;
   }, [produits, categorieActive, search, sort]);
 
-  const handleAdd = (product, fallbackIndex = 0) => {
-    const id = getProductKey(product, fallbackIndex);
-    try {
-      setAddingId(id);
-      ajouterAuPanier({
-        ...product,
-        id: product.id ?? product._id ?? id,
-        quantite: 1,
-      });
-      setNotice({ type: 'success', text: `${product.nom || 'Produit'} ajoutÃ© au panier.` });
-    } catch (err) {
-      console.error('Erreur ajout panier :', err);
-      setNotice({ type: 'error', text: "Impossible d'ajouter ce produit au panier." });
-    } finally {
-      window.setTimeout(() => setAddingId(''), 450);
-    }
+  const handleAdd = (product, index = 0) => {
+    const id = getProductKey(product, index);
+    try { setAddingId(id); ajouterAuPanier({ ...product, id: product.id ?? product._id ?? id, quantite: 1 }); setNotice({ type: 'success', text: `${product.nom || 'Produit'} ajouté au panier.` }); }
+    catch (err) { console.error(err); setNotice({ type: 'error', text: "Impossible d'ajouter ce produit au panier." }); }
+    finally { window.setTimeout(() => setAddingId(''), 500); }
   };
-
-  const ouvrirMessagerieProduit = product => {
-    if (!product) return;
-    if (!product.fournisseurId && !product.fournisseur?.id) {
-      setNotice({
-        type: 'error',
-        text: 'Aucun partenaire liÃ© Ã  ce produit pour le moment.',
-      });
-      return;
-    }
-    const normalise = {
-      ...product,
-      id: product.id ?? product._id ?? product.produitId,
-      image: getImageUrl(product.image || product.photo || product.imageUrl),
-    };
-    setSelectedProduct(null);
-    setChatProduct(normalise);
+  const openProduct = product => { setSelectedProduct(product); setActiveImage(0); };
+  const openChat = product => {
+    if (!product?.fournisseurId && !product?.fournisseur?.id) { setNotice({ type: 'error', text: 'Aucun partenaire lié à ce produit pour le moment.' }); return; }
+    setChatProduct({ ...product, id: product.id ?? product._id ?? product.produitId, image: getProductImages(product)[0] || '' }); setSelectedProduct(null);
   };
-
-  const scrollCarousel = direction => {
-    if (!carouselRef.current) return;
-    const distance = direction === 'left' ? -340 : 340;
-    carouselRef.current.scrollBy({ left: distance, behavior: 'smooth' });
-  };
+  const scrollFeatured = dir => carouselRef.current?.scrollBy({ left: dir === 'left' ? -330 : 330, behavior: 'smooth' });
+  const toggleFavorite = id => setFavorites(old => old.includes(id) ? old.filter(x => x !== id) : [...old, id]);
+  const surface = dark ? 'bg-[#08172b] text-slate-100' : 'bg-[#f5f6f8] text-[#10213b]';
+  const panel = dark ? 'border-white/10 bg-[#10213b]' : 'border-slate-200/80 bg-white';
+  const muted = dark ? 'text-slate-400' : 'text-slate-500';
 
   return (
-    <main className="kanari-catalog min-h-screen bg-[#F4F6F9] pb-14 text-slate-800">
+    <main className={`min-h-screen pb-16 transition-colors duration-300 ${surface}`}>
       <style>{`
-        @keyframes kanariFadeUp {
-          from { opacity: 0; transform: translateY(18px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes kanariFloat {
-          0%, 100% { transform: translateY(0); }
-          50% { transform: translateY(-7px); }
-        }
-        @keyframes kanariShimmer {
-          from { background-position: 150% 0; }
-          to { background-position: -150% 0; }
-        }
-        .kanari-enter { animation: kanariFadeUp .55s cubic-bezier(.2,.75,.25,1) both; }
-        .kanari-product-card { animation: kanariFadeUp .55s cubic-bezier(.2,.75,.25,1) both; }
-        .kanari-float { animation: kanariFloat 5s ease-in-out infinite; }
-        .kanari-skeleton {
-          background: linear-gradient(100deg, #e8edf3 20%, #f8fafc 40%, #e8edf3 60%);
-          background-size: 200% 100%;
-          animation: kanariShimmer 1.35s linear infinite;
-        }
-        .kanari-hide-scrollbar::-webkit-scrollbar { display: none; }
-        .kanari-hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-        @media (prefers-reduced-motion: reduce) {
-          .kanari-enter, .kanari-product-card, .kanari-float, .kanari-skeleton { animation: none !important; }
-          .kanari-catalog * { scroll-behavior: auto !important; transition-duration: .01ms !important; }
-        }
+        @keyframes kanariRise { from { opacity:0; transform:translateY(18px) } to { opacity:1; transform:translateY(0) } }
+        @keyframes kanariGlow { 0%,100% { opacity:.35; transform:scale(1) } 50% { opacity:.7; transform:scale(1.08) } }
+        .kanari-rise { animation:kanariRise .55s cubic-bezier(.2,.75,.25,1) both }
+        .kanari-glow { animation:kanariGlow 7s ease-in-out infinite }
+        .kanari-scroll::-webkit-scrollbar { display:none } .kanari-scroll { scrollbar-width:none }
+        @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
       `}</style>
 
-      {/* En-tÃªte Hero Kanari */}
-      <header className="relative overflow-hidden bg-[#061A3A] text-white">
-        <div className="pointer-events-none absolute -right-20 -top-28 h-80 w-80 rounded-full border-[42px] border-white/[0.045]" />
-        <div className="pointer-events-none absolute -bottom-28 right-[18%] h-64 w-64 rounded-full bg-[#F2B632]/[0.08] blur-2xl" />
-        <div className="relative mx-auto max-w-7xl px-4 pb-9 pt-5 sm:px-6 sm:pb-14 sm:pt-7 lg:px-8">
-          <div className="mb-8 flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => navigate('/')}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-white/15 bg-white/[0.07] px-4 py-2 text-sm font-bold text-blue-100 transition hover:-translate-x-1 hover:border-[#F2B632]/60 hover:text-[#F2B632]"
-            >
-              <ArrowLeft size={18} /> Retour Ã  l'accueil
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigate('/panier')}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#F2B632] px-4 py-2 text-sm font-extrabold text-[#061A3A] shadow-lg transition hover:bg-[#E5A91F]"
-            >
-              <ShoppingCart size={18} />
-              <span>Mon Panier ({nombreArticles})</span>
-            </button>
-          </div>
-
-          <div className="kanari-enter grid items-center gap-8 md:grid-cols-[1fr_auto]">
-            <div className="max-w-2xl">
-              <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#F2B632]/30 bg-[#F2B632]/10 px-3 py-1.5 text-xs font-extrabold uppercase tracking-[0.16em] text-[#F2B632]">
-                <Sparkles size={14} /> Boutique Kanari Service
-              </div>
-              <h1 className="text-3xl font-black leading-tight tracking-tight sm:text-4xl lg:text-5xl">
-                Tous nos produits <span className="text-[#F2B632]">Ã  portÃ©e de clic.</span>
-              </h1>
-              <p className="mt-4 max-w-xl text-sm leading-relaxed text-blue-100 sm:text-base">
-                DÃ©couvrez les articles disponibles chez nos partenaires Ã  Niamey et ajoutez-les directement Ã  votre panier.
-              </p>
+      <header className="relative isolate overflow-hidden bg-[#081a35] text-white">
+        <div className="kanari-glow pointer-events-none absolute -right-24 -top-40 h-[26rem] w-[26rem] rounded-full bg-[#d9ad4d]/15 blur-3xl"/>
+        <div className="pointer-events-none absolute -bottom-32 left-[34%] h-72 w-72 rounded-full border border-white/10"/>
+        <div className="relative mx-auto max-w-[1440px] px-4 pb-12 pt-5 sm:px-7 lg:px-10">
+          <nav className="mb-12 flex items-center justify-between gap-3">
+            <button onClick={() => navigate('/')} className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[.06] px-4 py-2.5 text-xs font-bold text-blue-100 transition hover:border-[#d9ad4d]/70 hover:text-[#f0c96d]"><ArrowLeft size={16}/> Accueil</button>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setDark(v => !v)} aria-label={dark ? 'Activer le thème clair' : 'Activer le thème sombre'} title={dark ? 'Mode clair' : 'Mode sombre'} className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-white/[.07] text-[#f0c96d] transition hover:bg-white/15">{dark ? <Sun size={18}/> : <Moon size={18}/>}</button>
+              <button onClick={() => navigate('/panier')} className="relative inline-flex min-h-10 items-center gap-2 rounded-full bg-[#d9ad4d] px-4 py-2.5 text-xs font-black text-[#10213b] shadow-lg transition hover:bg-[#edc96e]"><ShoppingCart size={17}/> <span>Mon panier</span><span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#10213b] px-1 text-[10px] text-white">{nombreArticles}</span></button>
             </div>
-            <div className="kanari-float hidden h-36 w-36 items-center justify-center rounded-[2rem] border border-white/10 bg-white/[0.07] text-[#F2B632] shadow-2xl shadow-black/10 md:flex lg:h-44 lg:w-44">
-              <Package size={76} strokeWidth={1.25} />
+          </nav>
+          <div className="kanari-rise grid items-center gap-9 lg:grid-cols-[1.1fr_.9fr]">
+            <div className="max-w-2xl">
+              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-[#d9ad4d]/35 bg-[#d9ad4d]/10 px-3.5 py-2 text-[10px] font-black uppercase tracking-[.2em] text-[#f0c96d]"><Sparkles size={14}/> La boutique Kanari</div>
+              <h1 className="text-4xl font-black leading-[1.06] tracking-tight sm:text-5xl lg:text-[3.7rem]">Le plaisir de trouver.<br/><span className="text-[#e7c36c]">La simplicité d'acheter.</span></h1>
+              <p className="mt-5 max-w-xl text-sm leading-7 text-blue-100/80 sm:text-base">Découvrez une sélection de produits proposés par les commerçants partenaires de Kanari à Niamey. Parcourez, échangez et commandez en toute simplicité.</p>
+              <div className="mt-7 flex flex-wrap gap-3"><a href="#catalogue" className="inline-flex items-center gap-2 rounded-xl bg-[#d9ad4d] px-5 py-3.5 text-sm font-black text-[#10213b] shadow-xl transition hover:-translate-y-0.5 hover:bg-[#edc96e]">Explorer la boutique <ArrowRight size={17}/></a><span className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[.06] px-4 py-3 text-xs font-semibold text-blue-100"><ShieldCheck size={16} className="text-[#e7c36c]"/> Commerçants partenaires</span></div>
+            </div>
+            <div className="relative mx-auto hidden w-full max-w-[490px] lg:block">
+              <div className="absolute inset-8 rounded-[2.5rem] bg-[#d9ad4d]/20 blur-3xl"/>
+              <div className="relative grid grid-cols-2 gap-3 rounded-[2rem] border border-white/15 bg-white/[.06] p-4 shadow-2xl backdrop-blur">
+                <div className="col-span-2 flex min-h-44 flex-col justify-between rounded-[1.5rem] bg-gradient-to-br from-[#f4dfaa] to-[#b88b34] p-5 text-[#10213b]"><div className="flex items-center justify-between"><span className="text-[10px] font-black uppercase tracking-[.2em]">Sélection Kanari</span><Sparkles size={20}/></div><div><p className="text-3xl font-black">Vos envies,</p><p className="text-3xl font-black">à portée de clic.</p></div></div>
+                <div className="flex min-h-28 flex-col justify-between rounded-[1.3rem] bg-white/10 p-4"><ShoppingBag className="text-[#e7c36c]" size={25}/><span className="text-xs font-bold">Des produits variés</span></div>
+                <div className="flex min-h-28 flex-col justify-between rounded-[1.3rem] bg-white/10 p-4"><MessageCircle className="text-[#e7c36c]" size={25}/><span className="text-xs font-bold">Un échange direct</span></div>
+              </div>
             </div>
           </div>
         </div>
-        <div className="h-1 w-full bg-gradient-to-r from-[#F2B632] via-[#F2B632]/60 to-transparent" />
+        <div className="h-[3px] bg-gradient-to-r from-transparent via-[#d9ad4d] to-transparent"/>
       </header>
 
-      <div className="mx-auto -mt-5 max-w-7xl px-4 sm:px-6 lg:px-8">
-        {/* Barre de recherche, tri et catÃ©gories */}
-        <section className="kanari-enter relative z-10 rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_14px_40px_rgba(6,26,58,0.09)] sm:p-4">
-          <div className="flex flex-col gap-3 md:flex-row">
-            <div className="relative flex-1">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={20} />
-              <input
-                type="search"
-                value={search}
-                onChange={event => setSearch(event.target.value)}
-                placeholder="Rechercher un produit ou une catÃ©gorie..."
-                aria-label="Rechercher un produit"
-                className="min-h-[50px] w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pl-12 pr-4 text-sm text-[#061A3A] outline-none transition placeholder:text-slate-400 focus:border-[#123D72] focus:bg-white focus:ring-4 focus:ring-[#123D72]/10"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch('')}
-                  aria-label="Effacer la recherche"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-                >
-                  <X size={16} />
-                </button>
-              )}
-            </div>
+      <div className="mx-auto max-w-[1440px] px-4 sm:px-7 lg:px-10">
+        <div className={`-mt-5 relative z-10 grid grid-cols-1 gap-px overflow-hidden rounded-2xl border shadow-xl sm:grid-cols-3 ${dark ? 'border-white/10 bg-white/10' : 'border-slate-200 bg-slate-200'}`}>
+          {[{icon:ShieldCheck,title:'Partenaires identifiés',desc:'Un réseau de commerçants'},{icon:MessageCircle,title:'Échange facilité',desc:'Contactez le partenaire'},{icon:ShoppingBag,title:'Commande simplifiée',desc:'Retrouvez vos articles'}].map(({icon:Icon,title,desc})=><div key={title} className={`flex items-center gap-3 px-4 py-4 ${dark?'bg-[#10213b]':'bg-white'}`}><span className={`flex h-10 w-10 items-center justify-center rounded-xl ${dark?'bg-[#d9ad4d]/15 text-[#e7c36c]':'bg-[#fbf3df] text-[#9a7427]'}`}><Icon size={19}/></span><div><p className="text-xs font-extrabold">{title}</p><p className={`mt-0.5 text-[10px] ${muted}`}>{desc}</p></div></div>)}
+        </div>
 
-            <div className="relative md:w-64">
-              <SlidersHorizontal className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-[#123D72]" size={18} />
-              <select
-                value={sort}
-                onChange={event => setSort(event.target.value)}
-                aria-label="Trier les produits"
-                className="min-h-[50px] w-full appearance-none rounded-xl border border-slate-200 bg-white py-3 pl-11 pr-10 text-sm font-bold text-[#061A3A] outline-none transition focus:border-[#123D72] focus:ring-4 focus:ring-[#123D72]/10"
-              >
-                <option value="recent">Trier : nouveautÃ©s</option>
-                <option value="price-asc">Prix : moins cher</option>
-                <option value="price-desc">Prix : plus cher</option>
-              </select>
-              <ChevronRight className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 rotate-90 text-slate-400" size={17} />
+        <section id="catalogue" className="pt-12">
+          <div className="mb-6 flex flex-wrap items-end justify-between gap-3"><div><p className="mb-2 text-[10px] font-black uppercase tracking-[.22em] text-[#b58b36]">Découvrez nos articles</p><h2 className="text-2xl font-black tracking-tight sm:text-3xl">La boutique <span className="text-[#b58b36]">Kanari</span></h2><p className={`mt-2 text-sm ${muted}`}>Trouvez ce qu'il vous faut parmi les offres de nos partenaires.</p></div><div className={`hidden items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold sm:flex ${panel}`}><Store size={15} className="text-[#b58b36]"/>{produits.length} article{produits.length>1?'s':''} au catalogue</div></div>
+          <div className={`rounded-[22px] border p-3 shadow-sm sm:p-4 ${panel}`}>
+            <div className="flex flex-col gap-3 md:flex-row">
+              <div className="relative flex-1"><Search className={`absolute left-4 top-1/2 -translate-y-1/2 ${muted}`} size={19}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Rechercher un article, une catégorie…" className={`min-h-[50px] w-full rounded-xl border py-3 pl-11 pr-4 text-sm outline-none transition focus:border-[#b58b36] focus:ring-4 focus:ring-[#d9ad4d]/15 ${dark?'border-white/10 bg-[#091a31] text-white placeholder:text-slate-500':'border-slate-200 bg-slate-50 text-[#10213b] placeholder:text-slate-400'}`}/>{search&&<button onClick={()=>setSearch('')} className={`absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 ${muted}`}><X size={16}/></button>}</div>
+              <div className="relative md:w-60"><SlidersHorizontal className={`pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 ${muted}`} size={17}/><select value={sort} onChange={e=>setSort(e.target.value)} className={`min-h-[50px] w-full appearance-none rounded-xl border py-3 pl-11 pr-4 text-sm font-bold outline-none focus:border-[#b58b36] ${dark?'border-white/10 bg-[#091a31] text-white':'border-slate-200 bg-white text-[#10213b]'}`}><option value="recent">Plus récents</option><option value="price-asc">Prix croissant</option><option value="price-desc">Prix décroissant</option></select></div>
             </div>
-          </div>
-
-          {categories.length > 1 && (
-            <div className="kanari-hide-scrollbar mt-3 flex gap-2 overflow-x-auto pb-1">
-              {categories.map(cat => {
-                const active = categorieActive === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setCategorieActive(cat)}
-                    className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-extrabold uppercase tracking-wide transition ${
-                      active
-                        ? 'bg-[#061A3A] text-[#F2B632] shadow-sm'
-                        : 'bg-slate-100 text-slate-600 hover:bg-[#EEF4FB] hover:text-[#061A3A]'
-                    }`}
-                  >
-                    {cat === 'toutes' ? 'Toutes les catÃ©gories' : cat}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-500">
-            <span>
-              {loading
-                ? 'Chargement du catalogueâ€¦'
-                : `${produitsFiltres.length} produit${produitsFiltres.length > 1 ? 's' : ''} trouvÃ©${produitsFiltres.length > 1 ? 's' : ''}`}
-            </span>
-            {search && <span>RÃ©sultats pour Â« {search} Â»</span>}
+            {categories.length>1&&<div className="kanari-scroll mt-4 flex gap-2 overflow-x-auto pb-1">{categories.map(cat=><button key={cat} onClick={()=>setCategorieActive(cat)} className={`shrink-0 rounded-full px-4 py-2 text-[11px] font-extrabold transition ${categorieActive===cat?'bg-[#d9ad4d] text-[#10213b] shadow-sm':dark?'bg-white/5 text-slate-300 hover:bg-white/10':'bg-slate-100 text-slate-600 hover:bg-[#fbf3df] hover:text-[#8c6824]'}`}>{cat==='toutes'?'Toutes les catégories':cat}</button>)}</div>}
+            <div className={`mt-3 flex items-center justify-between gap-3 border-t pt-3 text-xs ${dark?'border-white/10 text-slate-400':'border-slate-100 text-slate-500'}`}><span>{loading?'Chargement du catalogue…':`${filtered.length} produit${filtered.length>1?'s':''} trouvé${filtered.length>1?'s':''}`}</span><div className="flex items-center gap-1"><button onClick={()=>setView('grid')} aria-label="Vue grille" className={`rounded-lg p-2 ${view==='grid'?'bg-[#d9ad4d] text-[#10213b]':muted}`}><Grid2X2 size={16}/></button><button onClick={()=>setView('list')} aria-label="Vue liste" className={`rounded-lg p-2 ${view==='list'?'bg-[#d9ad4d] text-[#10213b]':muted}`}><ListFilter size={16}/></button></div></div>
           </div>
         </section>
 
-        {/* Notification toast */}
-        {notice && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={`kanari-enter fixed right-4 top-20 z-[70] flex max-w-[calc(100%-2rem)] items-center gap-3 rounded-2xl border px-4 py-3 text-sm font-bold shadow-xl ${
-              notice.type === 'error'
-                ? 'border-red-200 bg-red-50 text-red-800'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-            }`}
-          >
-            {notice.type === 'error' ? <AlertCircle size={20} /> : <CheckCircle2 size={20} />}
-            <span>{notice.text}</span>
-            <button type="button" onClick={() => setNotice(null)} aria-label="Fermer le message">
-              <X size={17} />
-            </button>
-          </div>
-        )}
+        {notice&&<div role="status" className={`fixed right-4 top-5 z-[100] flex max-w-[calc(100%-2rem)] items-center gap-3 rounded-2xl border px-4 py-3 text-sm font-bold shadow-2xl ${notice.type==='error'?'border-red-200 bg-red-50 text-red-800':'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>{notice.type==='error'?<AlertCircle size={19}/>:<CheckCircle2 size={19}/>}<span>{notice.text}</span><button onClick={()=>setNotice(null)}><X size={16}/></button></div>}
 
-        {/* DÃ©filement horizontal (Ã€ la une) */}
-        {!loading && !error && produitsVedettes.length > 0 && (
-          <section className="pt-9">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#FFF7E5] text-[#F2B632]">
-                  <Flame size={18} />
-                </span>
-                <h2 className="text-lg font-black text-[#061A3A] sm:text-xl">Ã€ la une</h2>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => scrollCarousel('left')}
-                  aria-label="DÃ©filer vers la gauche"
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#061A3A] shadow-sm transition hover:border-[#F2B632] hover:bg-[#FFF7E5]"
-                >
-                  <ChevronLeft size={18} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => scrollCarousel('right')}
-                  aria-label="DÃ©filer vers la droite"
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#061A3A] shadow-sm transition hover:border-[#F2B632] hover:bg-[#FFF7E5]"
-                >
-                  <ChevronRight size={18} />
-                </button>
-              </div>
-            </div>
+        {!loading&&!error&&featured.length>0&&<section className="pt-11"><div className="mb-5 flex items-center justify-between"><div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#d9ad4d]/15 text-[#b58b36]"><Flame size={20}/></span><div><p className="text-[10px] font-black uppercase tracking-[.2em] text-[#b58b36]">À découvrir</p><h2 className="text-xl font-black">Les coups de cœur</h2></div></div><div className="flex gap-2"><button onClick={()=>scrollFeatured('left')} className={`flex h-9 w-9 items-center justify-center rounded-full border ${panel}`} aria-label="Défiler à gauche"><ChevronLeft size={18}/></button><button onClick={()=>scrollFeatured('right')} className={`flex h-9 w-9 items-center justify-center rounded-full border ${panel}`} aria-label="Défiler à droite"><ChevronRight size={18}/></button></div></div><div ref={carouselRef} className="kanari-scroll flex gap-4 overflow-x-auto pb-4">{featured.map((p,i)=><div className="w-[250px] shrink-0 sm:w-[275px]" key={`featured-${getProductKey(p,i)}-${i}`}><ProductCard product={p} index={i} onOpen={openProduct} onAdd={handleAdd} adding={addingId} dark={dark} onFavorite={toggleFavorite} favorite={favorites.includes(getProductKey(p,i))}/></div>)}</div></section>}
 
-            <div
-              ref={carouselRef}
-              className="kanari-hide-scrollbar flex gap-4 overflow-x-auto pb-3"
-            >
-              {produitsVedettes.map((product, index) => (
-                <ProductCard
-                  key={`featured-${getProductKey(product, index)}-${index}`}
-                  product={product}
-                  index={index}
-                  onOpen={setSelectedProduct}
-                  onAdd={handleAdd}
-                  adding={addingId}
-                  compact
-                />
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* Grille principale des produits */}
-        <section className="pt-8 sm:pt-10">
-          {loading ? (
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {Array.from({ length: 8 }).map((_, index) => (
-                <div key={index} className="overflow-hidden rounded-[1.65rem] border border-slate-200 bg-white p-3 shadow-sm">
-                  <div className="kanari-skeleton h-48 rounded-2xl" />
-                  <div className="kanari-skeleton mt-4 h-5 w-3/4 rounded-lg" />
-                  <div className="mt-5 flex justify-between">
-                    <div className="kanari-skeleton h-7 w-24 rounded-lg" />
-                    <div className="kanari-skeleton h-10 w-28 rounded-xl" />
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : error ? (
-            <div className="kanari-enter mx-auto max-w-xl rounded-3xl border border-red-200 bg-white px-6 py-12 text-center shadow-sm">
-              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-50 text-red-600">
-                <AlertCircle size={30} />
-              </div>
-              <h2 className="mt-5 text-xl font-black text-[#061A3A]">Chargement impossible</h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600">{error}</p>
-              <button
-                type="button"
-                onClick={fetchProduits}
-                className="mt-6 inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-[#123D72] px-5 py-3 text-sm font-extrabold text-white transition hover:bg-[#061A3A]"
-              >
-                <RefreshCw size={17} /> RÃ©essayer
-              </button>
-            </div>
-          ) : produitsFiltres.length === 0 ? (
-            <div className="kanari-enter rounded-3xl border border-slate-200 bg-white px-6 py-12 text-center">
-              <Search className="mx-auto text-slate-300" size={38} />
-              <h2 className="mt-4 text-lg font-black text-[#061A3A]">Aucun produit trouvÃ©</h2>
-              <p className="mt-2 text-sm text-slate-600">Essayez un autre mot-clÃ© ou rÃ©initialisez les filtres.</p>
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch('');
-                  setCategorieActive('toutes');
-                }}
-                className="mt-5 rounded-xl bg-[#123D72] px-5 py-3 text-sm font-bold text-white hover:bg-[#061A3A]"
-              >
-                RÃ©initialiser
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {produitsFiltres.map((product, index) => (
-                <ProductCard
-                  key={`${getProductKey(product, index)}-${index}`}
-                  product={product}
-                  index={index}
-                  onOpen={setSelectedProduct}
-                  onAdd={handleAdd}
-                  adding={addingId}
-                />
-              ))}
-            </div>
-          )}
+        <section className="pt-10"><div className="mb-5 flex items-end justify-between"><div><p className="text-[10px] font-black uppercase tracking-[.2em] text-[#b58b36]">Tout le catalogue</p><h2 className="mt-1 text-xl font-black">Nos produits</h2></div></div>
+          {loading?<div className={`grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4 ${view==='list'?'grid-cols-1':''}`}>{Array.from({length:8}).map((_,i)=><div key={i} className={`animate-pulse overflow-hidden rounded-3xl border p-3 ${panel}`}><div className={`aspect-square rounded-2xl ${dark?'bg-white/10':'bg-slate-100'}`}/><div className={`mt-4 h-4 w-3/4 rounded ${dark?'bg-white/10':'bg-slate-100'}`}/><div className={`mt-3 h-8 w-1/2 rounded ${dark?'bg-white/10':'bg-slate-100'}`}/></div>)}</div>
+          :error?<div className={`mx-auto max-w-xl rounded-3xl border p-10 text-center ${panel}`}><AlertCircle className="mx-auto text-red-500" size={32}/><h3 className="mt-4 text-lg font-black">Catalogue indisponible</h3><p className={`mt-2 text-sm ${muted}`}>{error}</p><button onClick={fetchProduits} className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#d9ad4d] px-5 py-3 text-sm font-black text-[#10213b]"><RefreshCw size={16}/> Réessayer</button></div>
+          :filtered.length===0?<div className={`rounded-3xl border px-6 py-14 text-center ${panel}`}><Search className={`mx-auto ${muted}`} size={34}/><h3 className="mt-4 text-lg font-black">Aucun produit trouvé</h3><p className={`mt-2 text-sm ${muted}`}>Essayez un autre mot-clé ou une autre catégorie.</p><button onClick={()=>{setSearch('');setCategorieActive('toutes');}} className="mt-5 rounded-xl bg-[#d9ad4d] px-5 py-3 text-sm font-black text-[#10213b]">Réinitialiser les filtres</button></div>
+          :<div className={`grid gap-4 sm:gap-5 ${view==='list'?'grid-cols-1':'grid-cols-2 md:grid-cols-3 xl:grid-cols-4'}`}>{filtered.map((p,i)=><ProductCard key={`${getProductKey(p,i)}-${i}`} product={p} index={i} onOpen={openProduct} onAdd={handleAdd} adding={addingId} dark={dark} onFavorite={toggleFavorite} favorite={favorites.includes(getProductKey(p,i))}/>)}</div>}
         </section>
+        <footer className={`mt-16 flex flex-col items-center justify-between gap-3 border-t py-7 text-center sm:flex-row sm:text-left ${dark?'border-white/10':'border-slate-200'}`}><div><p className="text-sm font-black tracking-widest">KANARI <span className="text-[#b58b36]">SERVICE</span></p><p className={`mt-1 text-xs ${muted}`}>Des solutions rapides, fiables et professionnelles.</p></div><p className={`text-[11px] ${muted}`}>© {new Date().getFullYear()} Kanari Service · Niamey, Niger</p></footer>
       </div>
 
-      {/* Modale dÃ©tail produit */}
-      {selectedProduct && (
-        <div
-          className="fixed inset-0 z-[60] flex items-end justify-center bg-[#061A3A]/70 p-0 backdrop-blur-sm sm:items-center sm:p-5"
-          onMouseDown={event => {
-            if (event.target === event.currentTarget) setSelectedProduct(null);
-          }}
-          role="presentation"
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="product-modal-title"
-            className="kanari-enter relative max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-t-[2rem] bg-white shadow-2xl sm:rounded-[2rem]"
-          >
-            <button
-              type="button"
-              onClick={() => setSelectedProduct(null)}
-              aria-label="Fermer les dÃ©tails"
-              className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-[#061A3A] shadow-lg transition hover:rotate-90 hover:bg-[#F2B632]"
-            >
-              <X size={20} />
-            </button>
-            <div className="h-64 overflow-hidden bg-slate-100 sm:h-80">
-              <ProductImage product={selectedProduct} className="h-full w-full" />
-            </div>
-            <div className="p-5 sm:p-7">
-              <span className="inline-flex rounded-full bg-[#FFF7E5] px-3 py-1.5 text-xs font-extrabold uppercase tracking-wide text-[#061A3A]">
-                {selectedProduct.categorie || 'DÃ©tails du produit'}
-              </span>
-              <h2 id="product-modal-title" className="mt-3 text-2xl font-black text-[#061A3A]">
-                {selectedProduct.nom || 'Produit'}
-              </h2>
-              {selectedProduct.description && (
-                <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-slate-600">
-                  {selectedProduct.description}
-                </p>
-              )}
-              <div className="mt-6 flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Prix affichÃ©</p>
-                  <p className="mt-1 text-2xl font-black text-[#123D72]">{formatPrice(selectedProduct.prix)}</p>
-                </div>
-                <div className="flex flex-col gap-2.5 sm:flex-row">
-                  <button
-                    type="button"
-                    onClick={() => ouvrirMessagerieProduit(selectedProduct)}
-                    className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl border border-[#123D72]/25 bg-[#EEF4FB] px-5 py-4 text-sm font-extrabold text-[#061A3A] transition hover:bg-[#dce9f7]"
-                  >
-                    <MessageSquare size={19} /> Message partenaire
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleAdd(selectedProduct);
-                      setSelectedProduct(null);
-                    }}
-                    className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-[#F2B632] px-6 py-4 text-sm font-black text-[#061A3A] shadow-lg shadow-amber-500/15 transition hover:-translate-y-0.5 hover:bg-[#E5A91F] active:scale-95"
-                  >
-                    <ShoppingCart size={19} /> Ajouter au panier
-                  </button>
-                </div>
-              </div>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* Panneau latÃ©ral messagerie produit */}
-      <DrawerMessagePartenaire
-        ouvert={Boolean(chatProduct)}
-        onFermer={() => setChatProduct(null)}
-        produit={chatProduct}
-        token={token}
-        userId={userId}
-      />
+      {selectedProduct&&(()=>{const images=getProductImages(selectedProduct);const current=images[activeImage]||images[0]||'';return <div className="fixed inset-0 z-[80] flex items-end justify-center bg-[#06152b]/75 p-0 backdrop-blur-md sm:items-center sm:p-5" onMouseDown={e=>e.target===e.currentTarget&&setSelectedProduct(null)}><section role="dialog" aria-modal="true" className={`kanari-rise relative grid max-h-[94vh] w-full max-w-5xl overflow-y-auto rounded-t-[28px] shadow-2xl sm:rounded-[28px] md:grid-cols-2 ${dark?'bg-[#10213b] text-white':'bg-white text-[#10213b]'}`}>
+        <button onClick={()=>setSelectedProduct(null)} aria-label="Fermer" className="absolute right-4 top-4 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-white/95 text-[#10213b] shadow-lg transition hover:rotate-90"><X size={19}/></button>
+        <div className="p-3 sm:p-5"><div className="relative aspect-square overflow-hidden rounded-[20px] bg-slate-100">{current?<img src={current} alt={selectedProduct.nom||'Produit'} className="h-full w-full object-contain"/>:<div className="flex h-full items-center justify-center text-slate-400"><ImageOff size={42}/></div>}{images.length>1&&<><button onClick={()=>setActiveImage(i=>(i-1+images.length)%images.length)} className="absolute left-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-[#10213b] shadow"><ChevronLeft/></button><button onClick={()=>setActiveImage(i=>(i+1)%images.length)} className="absolute right-3 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-[#10213b] shadow"><ChevronRight/></button><span className="absolute bottom-3 right-3 rounded-full bg-black/55 px-3 py-1.5 text-xs font-bold text-white">{activeImage+1} / {images.length}</span></>}</div>{images.length>1&&<div className="kanari-scroll mt-3 flex gap-2 overflow-x-auto">{images.map((src,i)=><button key={src} onClick={()=>setActiveImage(i)} className={`h-16 w-16 shrink-0 overflow-hidden rounded-xl border-2 ${activeImage===i?'border-[#d9ad4d]':'border-transparent opacity-70'}`}><img src={src} alt={`Vue ${i+1}`} className="h-full w-full object-cover"/></button>)}</div>}</div>
+        <div className="flex flex-col p-5 sm:p-8"><div className="mb-4 flex items-center gap-2"><span className="rounded-full bg-[#d9ad4d]/20 px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-[#a47a26]">{selectedProduct.categorie||'Produit'}</span><span className={`text-[10px] font-semibold ${muted}`}>{selectedProduct.marque||'Boutique partenaire'}</span></div><h2 className="text-2xl font-black leading-tight sm:text-3xl">{selectedProduct.nom||'Produit'}</h2><p className="mt-5 text-2xl font-black text-[#b58b36]">{formatPrice(selectedProduct.prix)}</p>{selectedProduct.description&&<div className={`mt-6 border-t pt-5 ${dark?'border-white/10':'border-slate-100'}`}><h3 className="mb-2 text-xs font-black uppercase tracking-widest">Description</h3><p className={`whitespace-pre-line text-sm leading-7 ${muted}`}>{selectedProduct.description}</p></div>}<div className="mt-auto grid gap-3 pt-8"><button onClick={()=>{handleAdd(selectedProduct);setSelectedProduct(null);}} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#d9ad4d] px-5 py-3.5 text-sm font-black text-[#10213b] shadow-lg transition hover:bg-[#edc96e]"><ShoppingCart size={18}/> Ajouter au panier</button><button onClick={()=>openChat(selectedProduct)} className={`flex min-h-12 items-center justify-center gap-2 rounded-xl border px-5 py-3.5 text-sm font-extrabold transition ${dark?'border-white/15 bg-white/5 hover:bg-white/10':'border-slate-200 bg-slate-50 hover:bg-slate-100'}`}><MessageCircle size={18}/> Contacter le partenaire</button></div></div>
+      </section></div>})()}
+      <DrawerMessagePartenaire ouvert={Boolean(chatProduct)} onFermer={()=>setChatProduct(null)} produit={chatProduct} token={token} userId={userId}/>
     </main>
   );
 }

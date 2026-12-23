@@ -1,4 +1,11 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+} from 'react';
 
 const PanierContext = createContext(null);
 
@@ -10,8 +17,58 @@ export const usePanier = () => {
   return ctx;
 };
 
+function getCurrentScopeKey() {
+  try {
+    const rawUser =
+      localStorage.getItem('user') ||
+      localStorage.getItem('utilisateur') ||
+      localStorage.getItem('currentUser') ||
+      localStorage.getItem('kanari_user');
+
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      const scopeId =
+        parsed?.id ||
+        parsed?._id ||
+        parsed?.userId ||
+        parsed?.email ||
+        parsed?.telephone;
+      if (scopeId) {
+        return `user_${String(scopeId).trim().toLowerCase()}`;
+      }
+    }
+  } catch {
+    // Fallback invité
+  }
+
+  let guestId = localStorage.getItem('kanari_guest_id');
+  if (!guestId) {
+    guestId = `guest_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      localStorage.setItem('kanari_guest_id', guestId);
+    } catch {
+      // Ignorer si stockage bloqué
+    }
+  }
+  return guestId;
+}
+
+function getStorageKey(scopeKey) {
+  return `kanari_panier_${scopeKey}`;
+}
+
 function getItemKey(item) {
   if (!item) return '';
+  const vendorPart = String(
+    item.vendeurId ??
+      item.boutiqueId ??
+      item.prestataireId ??
+      item.ownerId ??
+      ''
+  )
+    .trim()
+    .toLowerCase();
+
   const raw =
     item.cartKey ??
     item.id ??
@@ -23,7 +80,10 @@ function getItemKey(item) {
     item.nom ??
     item.name ??
     '';
-  return String(raw).trim().toLowerCase();
+
+  const baseKey = String(raw).trim().toLowerCase();
+  if (!baseKey) return '';
+  return vendorPart ? `${vendorPart}::${baseKey}` : baseKey;
 }
 
 function normalizePrice(item) {
@@ -48,7 +108,13 @@ function normalizeCartItem(item) {
   const key = getItemKey(item);
   const prix = normalizePrice(item);
   const quantite = normalizeQuantity(item);
-  const nom = item?.nom || item?.name || item?.titre || item?.title || item?.code || 'Article Kanari';
+  const nom =
+    item?.nom ||
+    item?.name ||
+    item?.titre ||
+    item?.title ||
+    item?.code ||
+    'Article Kanari';
 
   return {
     ...item,
@@ -60,30 +126,53 @@ function normalizeCartItem(item) {
   };
 }
 
+function readScopedCart(storageKey) {
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (!saved) return [];
+    const parsed = JSON.parse(saved);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map(normalizeCartItem).filter((it) => Boolean(it.cartKey));
+  } catch (error) {
+    console.error('Erreur lors de la lecture du panier:', error);
+    return [];
+  }
+}
+
 export const PanierProvider = ({ children }) => {
-  const [panier, setPanier] = useState(() => {
-    try {
-      const savedPanier =
-        localStorage.getItem('monPanier') ?? localStorage.getItem('panier');
-      if (!savedPanier) return [];
-      const parsed = JSON.parse(savedPanier);
-      if (!Array.isArray(parsed)) return [];
-      return parsed.map(normalizeCartItem).filter((it) => Boolean(it.cartKey));
-    } catch (error) {
-      console.error('Erreur lors de la lecture du panier:', error);
-      return [];
-    }
-  });
+  const [scopeKey, setScopeKey] = useState(() => getCurrentScopeKey());
+  const storageKey = useMemo(() => getStorageKey(scopeKey), [scopeKey]);
+
+  const [panier, setPanier] = useState(() => readScopedCart(storageKey));
+
+  // Synchronise le panier si l'utilisateur change de compte dans le même onglet ou un autre
+  useEffect(() => {
+    const syncScope = () => {
+      const nextScope = getCurrentScopeKey();
+      setScopeKey((prev) => {
+        if (prev !== nextScope) {
+          setPanier(readScopedCart(getStorageKey(nextScope)));
+          return nextScope;
+        }
+        return prev;
+      });
+    };
+
+    window.addEventListener('storage', syncScope);
+    window.addEventListener('focus', syncScope);
+    return () => {
+      window.removeEventListener('storage', syncScope);
+      window.removeEventListener('focus', syncScope);
+    };
+  }, []);
 
   useEffect(() => {
     try {
-      const serialized = JSON.stringify(panier);
-      localStorage.setItem('monPanier', serialized);
-      localStorage.setItem('panier', serialized);
+      localStorage.setItem(storageKey, JSON.stringify(panier));
     } catch (error) {
       console.error('Erreur lors de la sauvegarde du panier:', error);
     }
-  }, [panier]);
+  }, [panier, storageKey]);
 
   const totalPanier = useMemo(() => {
     return panier.reduce((total, item) => {
@@ -113,6 +202,14 @@ export const PanierProvider = ({ children }) => {
           return {
             ...item,
             ...normalizedIncoming,
+            nom:
+              normalizedIncoming.nom && normalizedIncoming.nom !== 'Article Kanari'
+                ? normalizedIncoming.nom
+                : item.nom,
+            prix:
+              normalizePrice(normalizedIncoming) > 0
+                ? normalizePrice(normalizedIncoming)
+                : normalizePrice(item),
             quantite: currentQty + addedQty,
           };
         });
@@ -132,6 +229,7 @@ export const PanierProvider = ({ children }) => {
         const itemKey = getItemKey(item);
         const matches =
           itemKey === targetKey ||
+          String(item.cartKey) === targetKey ||
           String(item.id) === String(id) ||
           String(item._id) === String(id);
         return matches ? { ...item, quantite: Math.floor(qty) } : item;
@@ -146,6 +244,7 @@ export const PanierProvider = ({ children }) => {
         const itemKey = getItemKey(item);
         return (
           itemKey !== targetKey &&
+          String(item.cartKey) !== targetKey &&
           String(item.id) !== String(id) &&
           String(item._id) !== String(id)
         );
