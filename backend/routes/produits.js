@@ -1,4 +1,4 @@
-﻿const express = require('express');
+const express = require('express');
 const router = express.Router();
 const multer = require('multer');
 const { protect, authorize } = require('../middleware/auth');
@@ -9,12 +9,6 @@ const MAX_PHOTOS = 4;
 const MAX_PRODUITS = Number(process.env.PRODUITS_MAX_PAR_FOURNISSEUR) || 500;
 const MAX_STOCK = 1000000;
 const TYPES_IMAGE = ['image/jpeg', 'image/png', 'image/webp'];
-
-const EXTENSION_PAR_MIME = {
-    'image/jpeg': 'jpg',
-    'image/png': 'png',
-    'image/webp': 'webp'
-};
 
 const upload = multer({
     storage: multer.memoryStorage(),
@@ -48,56 +42,12 @@ const verifierPhotos = (fichiers) => {
 
 const quantiteValide = (q) => Math.min(Math.max(Math.floor(Number(q) || 0), 0), MAX_STOCK);
 
-const uploadBufferToFirebase = async (file, folder = 'produits') => {
-    const admin = require('../config/firebase-admin');
-    const ext = EXTENSION_PAR_MIME[file.mimetype] || 'jpg';
-    const randomStr = Math.random().toString(36).substring(2, 8);
-    const filename = `${folder}/${Date.now()}-${randomStr}.${ext}`;
-
-    const primaryBucket = admin.storage().bucket();
-    const candidateNames = [primaryBucket.name];
-    if (primaryBucket.name.endsWith('.appspot.com')) {
-        candidateNames.push(primaryBucket.name.replace(/\.appspot\.com$/, '.firebasestorage.app'));
-    } else if (primaryBucket.name.endsWith('.firebasestorage.app')) {
-        candidateNames.push(primaryBucket.name.replace(/\.firebasestorage.app$/, '.appspot.com'));
-    }
-
-    let lastErr = null;
-    for (const bName of [...new Set(candidateNames)]) {
-        try {
-            const bucket = bName === primaryBucket.name ? primaryBucket : admin.storage().bucket(bName);
-            const fileRef = bucket.file(filename);
-            await fileRef.save(file.buffer, {
-                resumable: false,
-                metadata: { contentType: file.mimetype }
-            });
-            try {
-                await fileRef.makePublic();
-            } catch (aclErr) {
-                console.warn('makePublic ignoré (bucket en accès uniforme) :', aclErr?.message || aclErr);
-            }
-            return `https://storage.googleapis.com/${bucket.name}/${filename}`;
-        } catch (err) {
-            lastErr = err;
-            const isNotFound = err?.code === 404 || err?.status === 404 || /does not exist/i.test(err?.message || '');
-            if (!isNotFound) break;
-        }
-    }
-
-    console.error('Erreur upload Firebase Storage :', lastErr);
-    throw new Error(lastErr?.message || "Échec de l'enregistrement de l'image sur Firebase.");
-};
-
 const uploadSinglePhoto = async (file, folder = 'kanari-service/produits') => {
-    if (hasCloudinaryConfig()) {
-        try {
-            const uploaded = await uploadBufferToCloudinary(file.buffer, folder);
-            return uploaded.url;
-        } catch (cloudErr) {
-            console.warn('⚠️ Fallback Firebase Storage après échec Cloudinary :', cloudErr?.message || cloudErr);
-        }
+    if (!hasCloudinaryConfig()) {
+        throw new Error('Configuration Cloudinary manquante sur le serveur.');
     }
-    return uploadBufferToFirebase(file, 'produits');
+    const uploaded = await uploadBufferToCloudinary(file.buffer, folder);
+    return uploaded.url;
 };
 
 const envoyerPhotos = async (fichiers) => {
@@ -120,6 +70,7 @@ router.post('/', protect, authorize('fournisseur', 'admin'), recevoirPhotos, asy
         const urls = await envoyerPhotos(fichiers);
         return produitController.createWithUrls(req, res, urls, MAX_PRODUITS, quantiteValide);
     } catch (error) {
+        console.error('Erreur POST /produits :', error);
         return res.status(500).json({ success: false, message: error.message || 'Erreur upload photos' });
     }
 });
@@ -139,6 +90,7 @@ router.put('/:id', protect, recevoirPhotos, async (req, res) => {
         }
         return produitController.updateWithUrls(req, res, urls, quantiteValide);
     } catch (error) {
+        console.error('Erreur PUT /produits/:id :', error);
         return res.status(500).json({ success: false, message: error.message || 'Erreur upload photos' });
     }
 });
