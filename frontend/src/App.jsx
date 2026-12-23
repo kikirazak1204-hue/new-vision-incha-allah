@@ -11,6 +11,7 @@ import {
   Link,
   useNavigate,
   useLocation,
+  useParams,
 } from 'react-router-dom';
 import {
   Home,
@@ -178,6 +179,37 @@ function AdminRouteGuard({ children }) {
   );
 }
 
+/**
+ * Redirection propre pour tout lien "Message au partenaire" (/message-partenaire/:id
+ * ou /messages/:id) afin de guider directement vers le profil du bon partenaire.
+ */
+function PartnerMessageRedirect() {
+  const { id } = useParams();
+  if (id) {
+    return <Navigate to={`/fournisseur-profil/${id}`} replace />;
+  }
+  return <Navigate to="/produits" replace />;
+}
+
+/**
+ * Pastille de géolocalisation intégrée proprement dans la navbar (desktop & mobile).
+ */
+function NavbarGeoPill({ compact = false }) {
+  return (
+    <div
+      className={`inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-100 transition hover:border-[#F2B632]/50 hover:bg-white/10 ${
+        compact ? 'w-full justify-start' : 'max-w-[180px]'
+      } [&_a]:text-[#F2B632] [&_button]:rounded-lg [&_button]:border-0 [&_button]:bg-white/10 [&_button]:px-2 [&_button]:py-0.5 [&_button]:text-[10px] [&_button]:font-bold [&_button]:text-white [&_button:hover]:bg-[#F2B632] [&_button:hover]:text-[#061A3A] [&_div]:!bg-transparent [&_div]:!border-0 [&_div]:!p-0 [&_div]:!text-slate-100 [&_span]:!text-amber-100/90 [&_[class*='bg-pink']]:!bg-transparent [&_[class*='bg-rose']]:!bg-transparent [&_[class*='text-pink']]:!text-[#F2B632] [&_[class*='text-rose']]:!text-[#F2B632]`}
+      title="Votre position actuelle"
+    >
+      <MapPin size={13} className="shrink-0 text-[#F2B632]" />
+      <div className="min-w-0 truncate">
+        <GlobalLocationBar />
+      </div>
+    </div>
+  );
+}
+
 function BadgeGeneratorRoute() {
   const { currentUser, token, isAuthenticated } = useSessionState();
   const auth = useAuth() || {};
@@ -282,27 +314,6 @@ function AdminLiveDispatchRoute() {
   return <AdminLiveDispatch />;
 }
 
-/**
- * Widget de géolocalisation discret en coin (même charte #061A3A / #F2B632,
- * sans bandeau rose pleine largeur, tout en neutralisant d'éventuelles classes
- * roses injectées par GlobalLocationBar).
- */
-function CornerGeoWidget() {
-  return (
-    <div className="pointer-events-none fixed right-3 top-[72px] z-30 flex justify-end sm:right-6">
-      <div
-        className="pointer-events-auto inline-flex max-w-[260px] items-center gap-1.5 rounded-full border border-[#F2B632]/35 bg-[#061A3A]/95 px-2.5 py-1 text-[11px] font-semibold text-white shadow-md backdrop-blur-md [&_a]:text-[#F2B632] [&_button]:rounded-full [&_button]:border-0 [&_button]:bg-white/10 [&_button]:px-2 [&_button]:py-0.5 [&_button]:text-[10px] [&_button]:font-bold [&_button]:text-white [&_button:hover]:bg-[#F2B632] [&_button:hover]:text-[#061A3A] [&_div]:!bg-transparent [&_div]:!border-0 [&_div]:!p-0 [&_div]:!text-white [&_span]:!text-amber-100/90 [&_[class*='bg-pink']]:!bg-transparent [&_[class*='bg-rose']]:!bg-transparent [&_[class*='text-pink']]:!text-[#F2B632] [&_[class*='text-rose']]:!text-[#F2B632]"
-        title="Géolocalisation Kanari"
-      >
-        <MapPin size={12} className="shrink-0 text-[#F2B632]" />
-        <div className="min-w-0 truncate">
-          <GlobalLocationBar />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function PremiumNavbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const navigate = useNavigate();
@@ -390,6 +401,11 @@ function PremiumNavbar() {
 
         {/* Actions à droite */}
         <div className="flex shrink-0 items-center gap-2">
+          {/* Géolocalisation intégrée proprement dans la navbar (Desktop) */}
+          <div className="hidden xl:flex xl:items-center">
+            <NavbarGeoPill />
+          </div>
+
           <Link
             to="/panier"
             className="relative inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 text-xs font-bold text-white transition hover:border-[#F2B632]/60 hover:bg-white/10 sm:text-sm"
@@ -458,6 +474,11 @@ function PremiumNavbar() {
       {mobileMenuOpen && (
         <div className="border-t border-white/10 bg-[#061A3A] px-4 py-4 shadow-xl lg:hidden">
           <div className="mx-auto flex max-w-3xl flex-col gap-1.5">
+            {/* Géolocalisation dans le menu mobile */}
+            <div className="mb-1">
+              <NavbarGeoPill compact />
+            </div>
+
             <NavLink
               to="/"
               end
@@ -616,10 +637,9 @@ export default function App() {
         <NavigationProvider>
           <div className="min-h-screen bg-[#F4F6F9] pb-16 font-sans text-slate-900 antialiased selection:bg-[#F2B632]/30 selection:text-[#061A3A] lg:pb-0">
             <PremiumNavbar />
-            <CornerGeoWidget />
             <NotificationsInit />
 
-            <main className="mx-auto w-full max-w-7xl px-3 pt-10 pb-4 sm:px-6 sm:pt-11 sm:pb-6 lg:px-8">
+            <main className="mx-auto w-full max-w-7xl px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
               <Routes>
                 <Route path="/" element={<Accueil />} />
                 <Route path="/a-propos" element={<AProposPage />} />
@@ -638,6 +658,16 @@ export default function App() {
                 <Route
                   path="/fournisseur-profil/:id?"
                   element={<FournisseurProfilePage />}
+                />
+
+                {/* Routes de redirection pour "Message au partenaire" */}
+                <Route
+                  path="/message-partenaire/:id?"
+                  element={<PartnerMessageRedirect />}
+                />
+                <Route
+                  path="/messages/:id?"
+                  element={<PartnerMessageRedirect />}
                 />
 
                 <Route path="/panier" element={<PanierPage />} />
