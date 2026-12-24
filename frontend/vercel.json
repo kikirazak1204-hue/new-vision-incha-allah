@@ -2,11 +2,6 @@
   "installCommand": "npm install",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "env": {
-    "VITE_APP_NAME": "Kanari Service",
-    "VITE_APP_VERSION": "1.0.0",
-    "VITE_API_URL": "https://newvision-backend.onrender.com"
-  },
   "headers": [
     {
       "source": "/assets/(.*)",
