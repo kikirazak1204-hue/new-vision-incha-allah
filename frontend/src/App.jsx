@@ -1,7 +1,3 @@
-// ============================================================
-// Fichier : frontend/src/App.jsx — Kanari Service Premium
-// ============================================================
-
 import React, { useState, useEffect } from 'react';
 import {
   Routes,
@@ -121,7 +117,11 @@ function useSessionState() {
     }
   })();
 
-  const storedToken = localStorage.getItem('token');
+  const storedToken =
+    localStorage.getItem('token') ||
+    localStorage.getItem('authToken') ||
+    sessionStorage.getItem('token') ||
+    '';
   const token = auth.token || storedToken || '';
   const currentUser =
     auth.user || auth.utilisateur || auth.currentUser || storedUser;
@@ -142,8 +142,11 @@ function performLogout(auth, navigate) {
   }
 
   localStorage.removeItem('token');
+  localStorage.removeItem('authToken');
   localStorage.removeItem('user');
   localStorage.removeItem('utilisateur');
+  localStorage.removeItem('reservationPayload');
+  sessionStorage.removeItem('token');
   window.dispatchEvent(new Event('auth-change'));
 
   navigate('/login', { replace: true });
@@ -179,10 +182,6 @@ function AdminRouteGuard({ children }) {
   );
 }
 
-/**
- * Redirection propre pour tout lien "Message au partenaire" (/message-partenaire/:id
- * ou /messages/:id) afin de guider directement vers le profil du bon partenaire.
- */
 function PartnerMessageRedirect() {
   const { id } = useParams();
   if (id) {
@@ -191,9 +190,6 @@ function PartnerMessageRedirect() {
   return <Navigate to="/produits" replace />;
 }
 
-/**
- * Pastille de géolocalisation intégrée proprement dans la navbar (desktop & mobile).
- */
 function NavbarGeoPill({ compact = false }) {
   return (
     <div
@@ -346,7 +342,6 @@ function PremiumNavbar() {
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#061A3A]/95 text-white shadow-lg shadow-[#061A3A]/15 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-        {/* Marque officielle Kanari */}
         <Link to="/" className="group flex shrink-0 items-center gap-2.5">
           <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl border border-[#F2B632]/40 bg-white p-1 shadow-sm transition-transform duration-150 group-hover:scale-105">
             <img
@@ -365,7 +360,6 @@ function PremiumNavbar() {
           </div>
         </Link>
 
-        {/* Navigation principale (Desktop) */}
         <nav
           className="hidden items-center gap-1 lg:flex"
           aria-label="Navigation principale"
@@ -399,9 +393,7 @@ function PremiumNavbar() {
           </NavLink>
         </nav>
 
-        {/* Actions à droite */}
         <div className="flex shrink-0 items-center gap-2">
-          {/* Géolocalisation intégrée proprement dans la navbar (Desktop) */}
           <div className="hidden xl:flex xl:items-center">
             <NavbarGeoPill />
           </div>
@@ -470,11 +462,9 @@ function PremiumNavbar() {
         </div>
       </div>
 
-      {/* Menu Mobile / Tablette */}
       {mobileMenuOpen && (
         <div className="border-t border-white/10 bg-[#061A3A] px-4 py-4 shadow-xl lg:hidden">
           <div className="mx-auto flex max-w-3xl flex-col gap-1.5">
-            {/* Géolocalisation dans le menu mobile */}
             <div className="mb-1">
               <NavbarGeoPill compact />
             </div>
@@ -660,7 +650,6 @@ export default function App() {
                   element={<FournisseurProfilePage />}
                 />
 
-                {/* Routes de redirection pour "Message au partenaire" */}
                 <Route
                   path="/message-partenaire/:id?"
                   element={<PartnerMessageRedirect />}
@@ -695,7 +684,7 @@ export default function App() {
                 <Route
                   path="/dashboard-client"
                   element={
-                    <ProtectedRoute role="client">
+                    <ProtectedRoute role={['client', 'utilisateur']}>
                       <DashboardClient />
                     </ProtectedRoute>
                   }
@@ -703,7 +692,7 @@ export default function App() {
                 <Route
                   path="/historique-paiements"
                   element={
-                    <ProtectedRoute role="client">
+                    <ProtectedRoute role={['client', 'utilisateur']}>
                       <HistoriquePaiements />
                     </ProtectedRoute>
                   }
@@ -716,7 +705,7 @@ export default function App() {
                 <Route
                   path="/dashboard-fournisseur"
                   element={
-                    <ProtectedRoute role="fournisseur">
+                    <ProtectedRoute role={['fournisseur', 'prestataire']}>
                       <DashboardFournisseur />
                     </ProtectedRoute>
                   }

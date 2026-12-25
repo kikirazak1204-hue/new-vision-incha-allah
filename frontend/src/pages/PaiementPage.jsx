@@ -11,6 +11,12 @@ const API_BASE_URL =
 const NUMERO_KANARI_OFFICIEL = '+227 82012508';
 const OPERATEURS_KANARI = ['MyNita', 'Amanata', 'WEV', 'Orange Money'];
 
+const MODE_LIVRAISON_LABELS = {
+    retrait: 'Retrait sur place',
+    livreur_client: 'Livreur du client',
+    kanari: 'Livraison Kanari',
+};
+
 const formatFCFA = (n) => `${Number(n || 0).toLocaleString('fr-FR')} FCFA`;
 
 const lireToken = () =>
@@ -24,6 +30,27 @@ const lireUser = () => {
         return JSON.parse(localStorage.getItem('user') || '{}');
     } catch {
         return {};
+    }
+};
+
+const lireCodeCommande = (commandeId) => {
+    if (!commandeId) return '';
+    try {
+        const map = JSON.parse(localStorage.getItem('kanari_codes_commandes') || '{}');
+        return map[String(commandeId)] || '';
+    } catch {
+        return '';
+    }
+};
+
+const sauvegarderCodeCommande = (commandeId, code) => {
+    if (!commandeId || !code) return;
+    try {
+        const map = JSON.parse(localStorage.getItem('kanari_codes_commandes') || '{}');
+        map[String(commandeId)] = String(code);
+        localStorage.setItem('kanari_codes_commandes', JSON.stringify(map));
+    } catch {
+        // Ignorer si stockage indisponible
     }
 };
 
@@ -158,6 +185,11 @@ function extraireCible(state, search) {
     } else if (resId) {
         complet.reservationId = resId;
     }
+
+    if (st.codeConfirmation) complet.codeConfirmation = String(st.codeConfirmation);
+    if (st.modeLivraison) complet.modeLivraison = st.modeLivraison;
+    if (st.statutFraisLivraison) complet.statutFraisLivraison = st.statutFraisLivraison;
+
     return complet;
 }
 
@@ -165,17 +197,35 @@ export default function PaiementPage() {
     const navigate = useNavigate();
     const location = useLocation();
 
+    const moyensDisponibles = useMemo(
+        () =>
+            Array.isArray(MOYENS_PAIEMENT) && MOYENS_PAIEMENT.length > 0
+                ? MOYENS_PAIEMENT
+                : [
+                      {
+                          id: 'mobile_money',
+                          nom: 'Mobile Money',
+                          icone: '📱',
+                          couleur: 'bg-amber-500/15 text-amber-300 border border-amber-500/30',
+                          description: 'Transfert mobile',
+                      },
+                  ],
+        []
+    );
+
     const [mode, setMode] = useState('mobile_money');
-    const [moyenId, setMoyenId] = useState(MOYENS_PAIEMENT[0]?.id || 'mobile_money');
+    const [moyenId, setMoyenId] = useState(moyensDisponibles[0].id);
     const [telephone, setTelephone] = useState('');
     const [nomPayer, setNomPayer] = useState('');
     const [referenceTx, setReferenceTx] = useState('');
     const [copieOk, setCopieOk] = useState(false);
+    const [copieCodeOk, setCopieCodeOk] = useState(false);
 
     const [du, setDu] = useState(null);
     const [trancheId, setTrancheId] = useState(null);
     const [etat, setEtat] = useState('chargement');
     const [etatMsg, setEtatMsg] = useState('');
+    const [codeConfirmation, setCodeConfirmation] = useState('');
 
     const [reservation, setReservation] = useState(null);
     const [isProcessing, setIsProcessing] = useState(false);
@@ -188,7 +238,7 @@ export default function PaiementPage() {
         () =>
             axios.create({
                 baseURL: API_BASE_URL,
-                headers: token ? { Authorization: `Bearer ${token}` } : {}
+                headers: token ? { Authorization: `Bearer ${token}` } : {},
             }),
         [token]
     );
@@ -202,6 +252,14 @@ export default function PaiementPage() {
         }
         setReservation(complet);
         localStorage.setItem('reservationPayload', JSON.stringify(complet));
+
+        const cmdId = complet.commandeId;
+        const codeInitial = complet.codeConfirmation || lireCodeCommande(cmdId);
+        if (codeInitial) {
+            setCodeConfirmation(String(codeInitial));
+            sauvegarderCodeCommande(cmdId, codeInitial);
+        }
+
         if (complet.reservationDetails?.nom) setNomPayer(complet.reservationDetails.nom);
         if (complet.reservationDetails?.telephone) setTelephone(complet.reservationDetails.telephone);
     }, [location.state, location.search]);
@@ -212,12 +270,22 @@ export default function PaiementPage() {
 
         const rawCmd = reservation?.commandeId;
         if (rawCmd !== undefined && rawCmd !== null && String(rawCmd).trim() !== '') {
-            return { type: 'commande', commandeId: rawCmd, params: { commandeId: rawCmd }, body: { commandeId: rawCmd } };
+            return {
+                type: 'commande',
+                commandeId: rawCmd,
+                params: { commandeId: rawCmd },
+                body: { commandeId: rawCmd },
+            };
         }
 
         const rawRes = reservation?.reservationId ?? reservation?.id;
         if (rawRes !== undefined && rawRes !== null && String(rawRes).trim() !== '') {
-            return { type: 'reservation', reservationId: rawRes, params: { reservationId: rawRes }, body: { reservationId: rawRes } };
+            return {
+                type: 'reservation',
+                reservationId: rawRes,
+                params: { reservationId: rawRes },
+                body: { reservationId: rawRes },
+            };
         }
         return null;
     }, [reservation]);
@@ -258,8 +326,12 @@ export default function PaiementPage() {
 
                 if (!cleanDepot) {
                     api.get('/api/soldes/portefeuille')
-                        .then((r) => { if (!annule) setPortefeuille(r.data?.data ?? null); })
-                        .catch(() => { if (!annule) setPortefeuille(null); });
+                        .then((r) => {
+                            if (!annule) setPortefeuille(r.data?.data ?? null);
+                        })
+                        .catch(() => {
+                            if (!annule) setPortefeuille(null);
+                        });
                 }
             } catch (err) {
                 if (annule) return;
@@ -268,21 +340,34 @@ export default function PaiementPage() {
                 if (code === 'BON_NON_VALIDE') {
                     setMode('mobile_money');
                     setEtat('choix_mode');
-                } else if (code === 'REGLEMENT_DIRECT') setEtat('direct');
-                else if (code === 'DEJA_REGLE') setEtat('deja');
-                else if (code === 'EN_ATTENTE') setEtat('attente');
-                else setEtat('erreur');
+                } else if (code === 'FRAIS_A_DEFINIR') {
+                    setEtat('frais_a_definir');
+                } else if (code === 'REGLEMENT_DIRECT') {
+                    setEtat('direct');
+                } else if (code === 'DEJA_REGLE') {
+                    setEtat('deja');
+                } else if (code === 'EN_ATTENTE') {
+                    setEtat('attente');
+                } else {
+                    setEtat('erreur');
+                }
             }
         })();
-        return () => { annule = true; };
+        return () => {
+            annule = true;
+        };
     }, [reservation, token, cible, cleanDepot, api]);
 
     const tranches = du?.tranches || du?.echeances || [];
     const trancheActive = tranches.find((t) => t.id === trancheId) || null;
     const montantCible = trancheActive?.montant ?? du?.montant;
-    const totalAffichage = montantCible !== undefined && montantCible !== null ? formatFCFA(montantCible) : '—';
+    const totalAffichage =
+        montantCible !== undefined && montantCible !== null ? formatFCFA(montantCible) : '—';
     const portefeuilleSuffisant = Boolean(
-        !cleanDepot && portefeuille && montantCible !== undefined && Number(portefeuille.disponible) >= Number(montantCible)
+        !cleanDepot &&
+            portefeuille &&
+            montantCible !== undefined &&
+            Number(portefeuille.disponible) >= Number(montantCible)
     );
 
     const destinataire = useMemo(
@@ -298,7 +383,11 @@ export default function PaiementPage() {
 
     const numeroDestinataire = destinataire.numero;
     const estMultiPartenaires = !cleanDepot && destinataire.source === 'multi';
-    const estPaiementPartenaire = !cleanDepot && !estMultiPartenaires && destinataire.source !== 'fallback';
+    const estPaiementPartenaire =
+        !cleanDepot && !estMultiPartenaires && destinataire.source !== 'fallback';
+
+    const modeLivraisonActif =
+        du?.details?.modeLivraison || reservation?.modeLivraison || null;
 
     const terminer = useCallback(() => {
         localStorage.removeItem('selectedServices');
@@ -317,6 +406,17 @@ export default function PaiementPage() {
         }
     };
 
+    const copierCodeConfirmation = async () => {
+        if (!codeConfirmation) return;
+        try {
+            await navigator.clipboard.writeText(codeConfirmation);
+            setCopieCodeOk(true);
+            setTimeout(() => setCopieCodeOk(false), 2500);
+        } catch {
+            setCopieCodeOk(false);
+        }
+    };
+
     const enregistrerChoix = async () => {
         if (!cleanReservationId) {
             setErrorMsg('Réservation introuvable pour enregistrer ce choix.');
@@ -327,7 +427,7 @@ export default function PaiementPage() {
         try {
             await api.post('/api/paiements/mode-reservation', {
                 reservationId: cleanReservationId,
-                modePaiement: mode
+                modePaiement: mode,
             });
             setSuccessMsg(
                 mode === 'direct_prestataire'
@@ -336,7 +436,11 @@ export default function PaiementPage() {
             );
             setTimeout(terminer, 1100);
         } catch (err) {
-            setErrorMsg(err.response?.data?.message || err.message || "Impossible d'enregistrer le mode de règlement.");
+            setErrorMsg(
+                err.response?.data?.message ||
+                    err.message ||
+                    "Impossible d'enregistrer le mode de règlement."
+            );
         } finally {
             setIsProcessing(false);
         }
@@ -349,16 +453,22 @@ export default function PaiementPage() {
         try {
             const { data } = await api.post('/api/paiements/payer-portefeuille', {
                 ...cible.body,
-                ...(trancheId ? { trancheId } : {})
+                ...(trancheId ? { trancheId } : {}),
             });
             if (data?.success) {
                 setSuccessMsg('Paiement effectué avec votre portefeuille.');
-                setTimeout(terminer, 1100);
+                setTimeout(terminer, 1400);
             } else {
                 setErrorMsg(data?.message || 'Le paiement avec le portefeuille a échoué.');
             }
         } catch (err) {
-            setErrorMsg(err.response?.data?.message || err.message || 'Le paiement avec le portefeuille a échoué.');
+            const code = err.response?.data?.code;
+            if (code === 'FRAIS_A_DEFINIR') setEtat('frais_a_definir');
+            setErrorMsg(
+                err.response?.data?.message ||
+                    err.message ||
+                    'Le paiement avec le portefeuille a échoué.'
+            );
         } finally {
             setIsProcessing(false);
         }
@@ -367,9 +477,17 @@ export default function PaiementPage() {
     const payer = async () => {
         setErrorMsg('');
         if (!token) return setErrorMsg('Session expirée. Veuillez vous reconnecter.');
-        if (!cible) return setErrorMsg('Aucun identifiant valide (commande, réservation ou dépôt) trouvé pour cet envoi.');
-        if (!telephone.trim()) return setErrorMsg('Veuillez saisir votre numéro de téléphone utilisé pour le paiement.');
-        if (!referenceTx.trim()) return setErrorMsg('Veuillez saisir la référence reçue par SMS ou sur le reçu.');
+        if (!cible) {
+            return setErrorMsg(
+                'Aucun identifiant valide (commande, réservation ou dépôt) trouvé pour cet envoi.'
+            );
+        }
+        if (!telephone.trim()) {
+            return setErrorMsg('Veuillez saisir votre numéro de téléphone utilisé pour le paiement.');
+        }
+        if (!referenceTx.trim()) {
+            return setErrorMsg('Veuillez saisir la référence reçue par SMS ou sur le reçu.');
+        }
 
         setIsProcessing(true);
         try {
@@ -386,7 +504,7 @@ export default function PaiementPage() {
                     reservation?.reservationDetails?.notes ||
                     (estMultiPartenaires
                         ? `Paiement commande multi-partenaires via compte Kanari (${numeroDestinataire})`
-                        : `Paiement direct vers ${destinataire.nom} (${numeroDestinataire})`)
+                        : `Paiement direct vers ${destinataire.nom} (${numeroDestinataire})`),
             };
 
             const { data } = await api.post('/api/paiements/mobile-money', payload);
@@ -398,16 +516,20 @@ export default function PaiementPage() {
                             ? `Paiement multi-partenaires envoyé vers le compte Kanari (${numeroDestinataire}). En attente de confirmation.`
                             : `Paiement envoyé vers ${destinataire.nom} (${numeroDestinataire}). En attente de confirmation.`
                 );
-                setTimeout(terminer, 1200);
+                setTimeout(terminer, 1500);
             } else {
                 setErrorMsg(data?.message || 'Une erreur est survenue lors de l’envoi du paiement.');
             }
         } catch (err) {
+            const code = err.response?.data?.code;
+            if (code === 'FRAIS_A_DEFINIR') setEtat('frais_a_definir');
             const serverMsg = err.response?.data?.message;
             const status = err.response?.status;
             setErrorMsg(
                 serverMsg ||
-                (status ? `Erreur serveur (${status}) lors de l’envoi du paiement.` : `Erreur réseau : ${err.message}`)
+                    (status
+                        ? `Erreur serveur (${status}) lors de l’envoi du paiement.`
+                        : `Erreur réseau : ${err.message}`)
             );
         } finally {
             setIsProcessing(false);
@@ -466,13 +588,38 @@ export default function PaiementPage() {
                     <p className="text-slate-400 mt-1 text-sm">
                         {etat === 'choix_mode'
                             ? 'Choisissez comment vous réglerez cette mission.'
-                            : cleanDepot
-                                ? 'Déposez le montant sur le compte officiel Kanari puis renseignez votre référence.'
-                                : estMultiPartenaires
-                                    ? `Cette commande regroupe plusieurs partenaires : réglez via le compte officiel Kanari (${numeroDestinataire}), qui répartira les parts.`
-                                    : `Envoyez le règlement directement à ${destinataire.nom} (${numeroDestinataire}), puis confirmez avec votre référence.`}
+                            : etat === 'frais_a_definir'
+                                ? 'Les frais de livraison Kanari sont en cours de définition avant le règlement final.'
+                                : cleanDepot
+                                    ? 'Déposez le montant sur le compte officiel Kanari puis renseignez votre référence.'
+                                    : estMultiPartenaires
+                                        ? `Cette commande regroupe plusieurs partenaires : réglez via le compte officiel Kanari (${numeroDestinataire}), qui répartira les parts.`
+                                        : `Envoyez le règlement directement à ${destinataire.nom} (${numeroDestinataire}), puis confirmez avec votre référence.`}
                     </p>
                 </div>
+
+                {cleanCommandeId && codeConfirmation && (
+                    <div className="mb-6 rounded-2xl border border-amber-400/50 bg-amber-500/10 px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+                        <div>
+                            <p className="text-[11px] font-black uppercase tracking-wider text-amber-300">
+                                Commande #{cleanCommandeId} — Code de remise à 6 chiffres
+                            </p>
+                            <p className="text-2xl font-mono font-black tracking-[0.3em] text-yellow-300 mt-1">
+                                {codeConfirmation}
+                            </p>
+                            <p className="text-xs text-slate-300 mt-1">
+                                Ne communiquez ce code qu&apos;au moment de la réception de vos articles.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={copierCodeConfirmation}
+                            className="px-4 py-2 rounded-xl bg-amber-400 text-[#070b12] text-xs font-black hover:bg-amber-300 transition"
+                        >
+                            {copieCodeOk ? 'Code copié ✓' : 'Copier le code'}
+                        </button>
+                    </div>
+                )}
 
                 {successMsg && (
                     <div className="mb-6 rounded-2xl border border-emerald-500/40 bg-emerald-950/50 px-5 py-4 text-sm font-semibold text-emerald-200">
@@ -482,21 +629,35 @@ export default function PaiementPage() {
 
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                     <div className="lg:col-span-2 bg-[#0f1523] border border-slate-800/80 p-6 md:p-8 rounded-3xl shadow-xl">
-                        {['deja', 'attente', 'direct', 'erreur'].includes(etat) ? (
+                        {['deja', 'attente', 'direct', 'erreur', 'frais_a_definir'].includes(etat) ? (
                             <div className="py-10 text-center space-y-5">
                                 <p className="text-base font-bold text-white">
                                     {etat === 'deja' && 'Ce dossier est déjà réglé avec succès.'}
                                     {etat === 'attente' && 'Votre paiement est en cours de vérification.'}
                                     {etat === 'direct' && 'Règlement direct avec le prestataire sélectionné.'}
+                                    {etat === 'frais_a_definir' &&
+                                        (etatMsg ||
+                                            'Les frais de livraison Kanari ne sont pas encore définis pour cette commande.')}
                                     {etat === 'erreur' && (etatMsg || 'Une erreur est survenue.')}
                                 </p>
-                                <button
-                                    type="button"
-                                    onClick={terminer}
-                                    className="px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black transition"
-                                >
-                                    Retour au tableau de bord
-                                </button>
+                                <div className="flex flex-wrap items-center justify-center gap-3">
+                                    {etat === 'frais_a_definir' && (
+                                        <button
+                                            type="button"
+                                            onClick={() => navigate('/boutique')}
+                                            className="px-6 py-3 bg-amber-400 hover:bg-amber-300 text-[#070b12] rounded-xl text-xs font-black transition"
+                                        >
+                                            Retour à la boutique
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={terminer}
+                                        className="px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black transition"
+                                    >
+                                        Retour au tableau de bord
+                                    </button>
+                                </div>
                             </div>
                         ) : etat === 'choix_mode' ? (
                             <div>
@@ -545,7 +706,9 @@ export default function PaiementPage() {
                                         </p>
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                             {tranches.map((tr, idx) => {
-                                                const payee = ['payee', 'valide', 'payée'].includes(String(tr.statut || '').toLowerCase());
+                                                const payee = ['payee', 'valide', 'payée'].includes(
+                                                    String(tr.statut || '').toLowerCase()
+                                                );
                                                 const active = tr.id === trancheId;
                                                 return (
                                                     <button
@@ -623,14 +786,16 @@ export default function PaiementPage() {
                                 </div>
 
                                 <h2 className="text-xl font-bold mb-2 text-white">
-                                    {cleanDepot ? 'Déposer de l’argent sur mon portefeuille' : 'Choisissez votre moyen de paiement'}
+                                    {cleanDepot
+                                        ? 'Déposer de l’argent sur mon portefeuille'
+                                        : 'Choisissez votre moyen de paiement'}
                                 </h2>
                                 <p className="text-xs text-slate-400 mb-6 leading-relaxed">
                                     Effectuez le transfert vers <strong>{numeroDestinataire}</strong>, puis saisissez votre numéro et la référence de transaction.
                                 </p>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                    {MOYENS_PAIEMENT.map((m) => (
+                                    {moyensDisponibles.map((m) => (
                                         <OptionCard
                                             key={m.id}
                                             actif={moyenId === m.id}
@@ -727,6 +892,11 @@ export default function PaiementPage() {
                                 <span className="text-[11px] text-slate-300 mt-1 block font-medium">
                                     {destinataire.nom} • {numeroDestinataire}
                                 </span>
+                                {modeLivraisonActif && (
+                                    <span className="mt-2 inline-block rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-bold text-indigo-200">
+                                        {MODE_LIVRAISON_LABELS[modeLivraisonActif] || modeLivraisonActif}
+                                    </span>
+                                )}
                             </div>
 
                             {du?.details?.articles?.length > 0 && (
@@ -736,9 +906,13 @@ export default function PaiementPage() {
                                     </h3>
                                     <div className="space-y-2">
                                         {du.details.articles.map((a, i) => (
-                                            <div key={i} className="bg-[#070b12] p-3 rounded-xl border border-slate-800/80 flex justify-between items-center gap-3">
+                                            <div
+                                                key={i}
+                                                className="bg-[#070b12] p-3 rounded-xl border border-slate-800/80 flex justify-between items-center gap-3"
+                                            >
                                                 <p className="font-bold text-sm text-white">
-                                                    {a.nom}{a.quantite > 1 ? ` ×${a.quantite}` : ''}
+                                                    {a.nom}
+                                                    {a.quantite > 1 ? ` ×${a.quantite}` : ''}
                                                 </p>
                                                 <span className="text-xs text-indigo-400 font-black whitespace-nowrap">
                                                     {formatFCFA(a.sousTotal)}
@@ -764,9 +938,16 @@ export default function PaiementPage() {
                                     </h3>
                                     <div className="space-y-3">
                                         {services.map((s, idx) => (
-                                            <div key={idx} className="bg-[#070b12] p-3 rounded-xl border border-slate-800/80 flex justify-between items-center">
+                                            <div
+                                                key={idx}
+                                                className="bg-[#070b12] p-3 rounded-xl border border-slate-800/80 flex justify-between items-center"
+                                            >
                                                 <p className="font-bold text-sm text-white">{s.nom || s.titre}</p>
-                                                {s.prix && <span className="text-xs text-indigo-400 font-black">{s.prix} FCFA</span>}
+                                                {s.prix && (
+                                                    <span className="text-xs text-indigo-400 font-black">
+                                                        {s.prix} FCFA
+                                                    </span>
+                                                )}
                                             </div>
                                         ))}
                                     </div>
@@ -779,11 +960,15 @@ export default function PaiementPage() {
                                 </h3>
                                 <div className="flex justify-between text-sm">
                                     <span className="text-slate-400">Date :</span>
-                                    <span className="font-bold text-white">{reservationDetails.date || 'Non définie'}</span>
+                                    <span className="font-bold text-white">
+                                        {reservationDetails.date || 'Non définie'}
+                                    </span>
                                 </div>
                                 <div className="flex justify-between text-sm">
                                     <span className="text-slate-400">Heure :</span>
-                                    <span className="font-bold text-white">{reservationDetails.heure || 'Non définie'}</span>
+                                    <span className="font-bold text-white">
+                                        {reservationDetails.heure || 'Non définie'}
+                                    </span>
                                 </div>
                             </div>
                         </div>

@@ -38,6 +38,17 @@ const Fournisseur = sequelize.define('Fournisseur', {
         defaultValue: 'EN_ATTENTE'
     },
 
+    // Taux de commission boutique personnalisé (NULL = 5% par défaut)
+    tauxCommission: {
+        type: DataTypes.DECIMAL(5, 2),
+        allowNull: true,
+        defaultValue: null,
+        validate: {
+            min: { args: [0], msg: 'Le taux de commission ne peut pas être négatif.' },
+            max: { args: [100], msg: 'Le taux de commission ne peut pas dépasser 100 %.' }
+        }
+    },
+
     cniRecto: { type: DataTypes.STRING, allowNull: true },
     cniVerso: { type: DataTypes.STRING, allowNull: true },
     selfie: { type: DataTypes.STRING, allowNull: true },

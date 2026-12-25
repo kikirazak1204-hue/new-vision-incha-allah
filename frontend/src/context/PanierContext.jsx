@@ -17,6 +17,20 @@ export const usePanier = () => {
   return ctx;
 };
 
+export function isServiceItem(item) {
+  if (!item) return false;
+  if (
+    item.serviceId ||
+    item.type === 'service' ||
+    item.type === 'reservation' ||
+    item.parcours
+  ) {
+    return true;
+  }
+  const cat = String(item.categorie || item.category || '').toLowerCase();
+  return cat.includes('service') || cat.includes('prestation');
+}
+
 function getCurrentScopeKey() {
   try {
     const rawUser =
@@ -59,8 +73,10 @@ function getStorageKey(scopeKey) {
 
 function getItemKey(item) {
   if (!item) return '';
+  const typePart = isServiceItem(item) ? 'srv' : 'prd';
   const vendorPart = String(
-    item.vendeurId ??
+    item.fournisseurId ??
+      item.vendeurId ??
       item.boutiqueId ??
       item.prestataireId ??
       item.ownerId ??
@@ -83,7 +99,8 @@ function getItemKey(item) {
 
   const baseKey = String(raw).trim().toLowerCase();
   if (!baseKey) return '';
-  return vendorPart ? `${vendorPart}::${baseKey}` : baseKey;
+  if (String(item.cartKey || '').includes('::')) return baseKey;
+  return vendorPart ? `${typePart}::${vendorPart}::${baseKey}` : `${typePart}::${baseKey}`;
 }
 
 function normalizePrice(item) {
@@ -105,21 +122,26 @@ function normalizeQuantity(item) {
 }
 
 function normalizeCartItem(item) {
+  const estService = isServiceItem(item);
   const key = getItemKey(item);
   const prix = normalizePrice(item);
-  const quantite = normalizeQuantity(item);
+  const quantite = estService ? 1 : normalizeQuantity(item);
   const nom =
     item?.nom ||
     item?.name ||
     item?.titre ||
     item?.title ||
     item?.code ||
-    'Article Kanari';
+    (estService ? 'Service Kanari' : 'Article Kanari');
 
   return {
     ...item,
     cartKey: key,
     id: item?.id ?? item?._id ?? key,
+    type: estService ? 'service' : 'produit',
+    produitId: estService ? item?.produitId ?? null : item?.produitId ?? item?.id ?? item?._id ?? null,
+    serviceId: estService ? item?.serviceId ?? item?.id ?? item?._id ?? null : null,
+    fournisseurId: item?.fournisseurId ?? item?.fournisseur?.id ?? null,
     nom,
     prix,
     quantite,
@@ -145,7 +167,7 @@ export const PanierProvider = ({ children }) => {
 
   const [panier, setPanier] = useState(() => readScopedCart(storageKey));
 
-  // Synchronise le panier si l'utilisateur change de compte dans le même onglet ou un autre
+  // Synchronise le panier si l'utilisateur change de compte
   useEffect(() => {
     const syncScope = () => {
       const nextScope = getCurrentScopeKey();
@@ -174,15 +196,40 @@ export const PanierProvider = ({ children }) => {
     }
   }, [panier, storageKey]);
 
-  const totalPanier = useMemo(() => {
-    return panier.reduce((total, item) => {
-      return total + normalizePrice(item) * normalizeQuantity(item);
-    }, 0);
-  }, [panier]);
+  const produitsPanier = useMemo(
+    () => panier.filter((item) => !isServiceItem(item)),
+    [panier]
+  );
 
-  const nombreArticles = useMemo(() => {
-    return panier.reduce((count, item) => count + normalizeQuantity(item), 0);
-  }, [panier]);
+  const servicesPanier = useMemo(
+    () => panier.filter((item) => isServiceItem(item)),
+    [panier]
+  );
+
+  const totalProduits = useMemo(
+    () =>
+      produitsPanier.reduce(
+        (total, item) => total + normalizePrice(item) * normalizeQuantity(item),
+        0
+      ),
+    [produitsPanier]
+  );
+
+  const totalServices = useMemo(
+    () =>
+      servicesPanier.reduce(
+        (total, item) => total + normalizePrice(item) * normalizeQuantity(item),
+        0
+      ),
+    [servicesPanier]
+  );
+
+  const totalPanier = totalProduits + totalServices;
+
+  const nombreArticles = useMemo(
+    () => panier.reduce((count, item) => count + normalizeQuantity(item), 0),
+    [panier]
+  );
 
   const ajouterAuPanier = useCallback((produit) => {
     if (!produit) return;
@@ -197,6 +244,9 @@ export const PanierProvider = ({ children }) => {
       if (index !== -1) {
         return prevPanier.map((item, idx) => {
           if (idx !== index) return item;
+          if (isServiceItem(normalizedIncoming)) {
+            return { ...item, ...normalizedIncoming, quantite: 1 };
+          }
           const currentQty = normalizeQuantity(item);
           const addedQty = normalizeQuantity(normalizedIncoming);
           return {
@@ -226,6 +276,7 @@ export const PanierProvider = ({ children }) => {
 
     setPanier((prevPanier) =>
       prevPanier.map((item) => {
+        if (isServiceItem(item)) return item;
         const itemKey = getItemKey(item);
         const matches =
           itemKey === targetKey ||
@@ -256,24 +307,47 @@ export const PanierProvider = ({ children }) => {
     setPanier([]);
   }, []);
 
+  const viderProduits = useCallback(() => {
+    setPanier((prev) => prev.filter((item) => isServiceItem(item)));
+  }, []);
+
+  const viderServices = useCallback(() => {
+    setPanier((prev) => prev.filter((item) => !isServiceItem(item)));
+  }, []);
+
   const value = useMemo(
     () => ({
       panier,
+      produitsPanier,
+      servicesPanier,
+      hasProduits: produitsPanier.length > 0,
+      hasServices: servicesPanier.length > 0,
+      totalProduits,
+      totalServices,
       totalPanier,
       nombreArticles,
+      isServiceItem,
       ajouterAuPanier,
       modifierQuantite,
       retirerDuPanier,
       viderPanier,
+      viderProduits,
+      viderServices,
     }),
     [
       panier,
+      produitsPanier,
+      servicesPanier,
+      totalProduits,
+      totalServices,
       totalPanier,
       nombreArticles,
       ajouterAuPanier,
       modifierQuantite,
       retirerDuPanier,
       viderPanier,
+      viderProduits,
+      viderServices,
     ]
   );
 

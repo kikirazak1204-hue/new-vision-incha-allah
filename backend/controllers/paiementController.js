@@ -10,33 +10,95 @@ const Solde = require('../models/Solde');
 const PaiementPart = require('../models/PaiementPart');
 const PF = require('../services/portefeuilleService');
 const {
-    ErreurPaiement, calculerDu, appliquerStatut, notifierFournisseur, commissionDuBon, MODES_DIRECTS
+    ErreurPaiement,
+    calculerDu,
+    appliquerStatut,
+    notifierFournisseur,
+    commissionDuBon,
+    MODES_DIRECTS,
 } = require('../services/paiementService');
+
+const MODES_AUTORISES = new Set([
+    'mobile_money',
+    'carte_bancaire',
+    'depot_kanari',
+    'especes',
+    'orange_money',
+    'moov_money',
+    'airtel_money',
+    'amanata',
+    'mynita',
+    'virement_bancaire',
+    'portefeuille',
+]);
+
+const normaliserModePaiement = (mode) => {
+    const val = String(mode || 'mobile_money').trim().toLowerCase();
+    if (val === 'direct_prestataire') return 'especes';
+    return MODES_AUTORISES.has(val) ? val : 'mobile_money';
+};
 
 const reponseErreur = (res, error, contexte) => {
     if (error instanceof ErreurPaiement) {
-        return res.status(error.status).json({ success: false, message: error.message, code: error.code });
+        return res.status(error.status).json({
+            success: false,
+            message: error.message,
+            code: error.code,
+        });
     }
-    if (error.name === 'SequelizeUniqueConstraintError') {
-        return res.status(409).json({ success: false, message: 'Cette référence de paiement a déjà été enregistrée.' });
+    if (error?.name === 'SequelizeUniqueConstraintError') {
+        return res.status(409).json({
+            success: false,
+            message: 'Cette référence de paiement a déjà été enregistrée.',
+        });
+    }
+    if (error?.name === 'SequelizeValidationError') {
+        const msg = error.errors?.[0]?.message || 'Données de paiement invalides.';
+        return res.status(400).json({ success: false, message: msg });
+    }
+    if (error?.name === 'SequelizeDatabaseError') {
+        console.error(`❌ SQL ${contexte}:`, error.parent?.sqlMessage || error.message);
+        return res.status(400).json({
+            success: false,
+            message: 'Erreur de base de données lors de l’enregistrement du paiement.',
+        });
     }
     console.error(`❌ Erreur ${contexte}:`, error);
-    return res.status(500).json({ success: false, message: 'Erreur serveur.', detail: error.message });
+    return res.status(500).json({
+        success: false,
+        message: 'Erreur serveur.',
+        detail: error?.message,
+    });
 };
 
 const paiementExistant = (commandeId, reservationId, typePaiement, t) =>
     Paiement.findOne({
         where: {
-            ...(commandeId ? { commandeId } : { reservationId }),
+            ...(commandeId
+                ? { commandeId: Number(commandeId) }
+                : { reservationId: Number(reservationId) }),
             typePaiement,
-            statut: { [Op.in]: ['en_attente', 'valide'] }
+            statut: { [Op.in]: ['en_attente', 'valide'] },
         },
-        transaction: t
+        transaction: t,
     });
+
+const verifierCommandeAvantPaiement = async (commandeId, t) => {
+    if (!commandeId) return;
+    const cmd = await Commande.findByPk(Number(commandeId), { transaction: t });
+    if (!cmd) throw new ErreurPaiement(404, 'Commande introuvable.');
+    if (cmd.modeLivraison === 'kanari' && cmd.statutFraisLivraison === 'a_definir') {
+        throw new ErreurPaiement(
+            409,
+            'Les frais de livraison Kanari ne sont pas encore définis pour cette commande.',
+            'FRAIS_A_DEFINIR'
+        );
+    }
+};
 
 const INCLUDES = [
     { model: Commande, as: 'commande', required: false },
-    { model: Reservation, as: 'reservation', required: false }
+    { model: Reservation, as: 'reservation', required: false },
 ];
 
 exports.getPaiementsClient = async (req, res) => {
@@ -45,10 +107,12 @@ exports.getPaiementsClient = async (req, res) => {
         const paiements = await Paiement.findAll({
             where: { clientId: req.user.id },
             include: INCLUDES,
-            order: [['createdAt', 'DESC']]
+            order: [['createdAt', 'DESC']],
         });
         return res.status(200).json({ success: true, data: paiements });
-    } catch (e) { return reponseErreur(res, e, 'getPaiementsClient'); }
+    } catch (e) {
+        return reponseErreur(res, e, 'getPaiementsClient');
+    }
 };
 
 exports.getAllPaiements = async (req, res) => {
@@ -59,10 +123,15 @@ exports.getAllPaiements = async (req, res) => {
         const limit = Math.min(Number(req.query.limit) || 200, 500);
 
         const paiements = await Paiement.findAll({
-            where, include: INCLUDES, order: [['createdAt', 'DESC']], limit
+            where,
+            include: INCLUDES,
+            order: [['createdAt', 'DESC']],
+            limit,
         });
         return res.status(200).json({ success: true, data: paiements });
-    } catch (e) { return reponseErreur(res, e, 'getAllPaiements'); }
+    } catch (e) {
+        return reponseErreur(res, e, 'getAllPaiements');
+    }
 };
 
 exports.verifyPaiement = async (req, res) => {
@@ -76,7 +145,9 @@ exports.verifyPaiement = async (req, res) => {
             throw new ErreurPaiement(403, 'Accès refusé.');
         }
         return res.status(200).json({ success: true, data: paiement });
-    } catch (e) { return reponseErreur(res, e, 'verifyPaiement'); }
+    } catch (e) {
+        return reponseErreur(res, e, 'verifyPaiement');
+    }
 };
 
 exports.getAPayer = async (req, res) => {
@@ -85,14 +156,20 @@ exports.getAPayer = async (req, res) => {
         if ([commandeId, reservationId, depot].filter(Boolean).length !== 1) {
             throw new ErreurPaiement(400, 'Fournir commandeId, reservationId ou depot.');
         }
+        await verifierCommandeAvantPaiement(commandeId);
+
         const du = await calculerDu({ commandeId, reservationId, depotMontant: depot, user: req.user });
 
         if (du.typePaiement !== 'DEPOT') {
             const existant = await paiementExistant(commandeId, reservationId, du.typePaiement);
             if (existant) {
-                throw new ErreurPaiement(409,
-                    existant.statut === 'valide' ? 'Déjà réglé.' : 'Un paiement est déjà en attente de validation.',
-                    existant.statut === 'valide' ? 'DEJA_REGLE' : 'EN_ATTENTE');
+                throw new ErreurPaiement(
+                    409,
+                    existant.statut === 'valide'
+                        ? 'Déjà réglé.'
+                        : 'Un paiement est déjà en attente de validation.',
+                    existant.statut === 'valide' ? 'DEJA_REGLE' : 'EN_ATTENTE'
+                );
             }
         }
         const { parts, commission, net, tauxCommission, fournisseurId, destinataire, multiPartenaires, ...visible } = du;
@@ -103,10 +180,12 @@ exports.getAPayer = async (req, res) => {
                 destinataire: destinataire || null,
                 partenaire: destinataire || null,
                 multiPartenaires: Boolean(multiPartenaires),
-                devise: 'FCFA'
-            }
+                devise: 'FCFA',
+            },
         });
-    } catch (e) { return reponseErreur(res, e, 'getAPayer'); }
+    } catch (e) {
+        return reponseErreur(res, e, 'getAPayer');
+    }
 };
 
 exports.definirModeReservation = async (req, res) => {
@@ -117,38 +196,61 @@ exports.definirModeReservation = async (req, res) => {
         }
         const r = await Reservation.findByPk(reservationId);
         if (!r) throw new ErreurPaiement(404, 'Mission introuvable.');
-        if (r.clientId !== req.user.id) throw new ErreurPaiement(403, 'Cette mission ne vous appartient pas.');
+        if (r.clientId !== req.user.id) {
+            throw new ErreurPaiement(403, 'Cette mission ne vous appartient pas.');
+        }
 
         await r.update({ modePaiement });
         return res.json({ success: true, message: 'Mode de règlement enregistré.' });
-    } catch (e) { return reponseErreur(res, e, 'definirModeReservation'); }
+    } catch (e) {
+        return reponseErreur(res, e, 'definirModeReservation');
+    }
 };
 
-async function creerPaiement(du, { commandeId, reservationId, user, mode, telephone, nom, messageClient, referenceClient, transactionId }, t) {
-    const paiement = await Paiement.create({
-        commandeId: commandeId || null,
-        reservationId: reservationId || null,
-        clientId: user.id,
-        fournisseurId: du.fournisseurId,
-        typePaiement: du.typePaiement,
-        montant: du.montant,
-        tauxCommission: du.tauxCommission,
-        commissionKanari: du.commission,
-        montantNet: du.net,
-        telephone: String(telephone).trim(),
-        nom: nom?.trim() || user.nom || 'Client',
-        statut: 'en_attente',
-        modePaiement: mode,
-        transactionId: transactionId || 'NV-TRX-' + uuidv4().substring(0, 8).toUpperCase(),
-        referenceClient: referenceClient?.trim() || `REF-${Date.now()}`,
-        messageClient: messageClient?.trim() || null
-    }, { transaction: t });
+async function creerPaiement(
+    du,
+    { commandeId, reservationId, user, mode, telephone, nom, messageClient, referenceClient, transactionId },
+    t
+) {
+    const montant = Number(du.montant || 0);
+    const tauxCommission = Number(du.tauxCommission ?? 0);
+    const commissionKanari = Number(du.commission ?? 0);
+    const montantNet = Number(du.net ?? Math.max(0, montant - commissionKanari));
 
-    if (du.parts?.length) {
-        await PaiementPart.bulkCreate(du.parts.map((x) => ({
-            paiementId: paiement.id, fournisseurId: x.fournisseurId, montant: x.montant,
-            commission: x.commission, net: x.net, taux: x.taux
-        })), { transaction: t });
+    const paiement = await Paiement.create(
+        {
+            commandeId: commandeId ? Number(commandeId) : null,
+            reservationId: reservationId ? Number(reservationId) : null,
+            clientId: user.id,
+            fournisseurId: du.fournisseurId ?? null,
+            typePaiement: du.typePaiement || 'COMMANDE',
+            montant,
+            tauxCommission,
+            commissionKanari,
+            montantNet,
+            telephone: String(telephone).trim(),
+            nom: String(nom || user.nom || 'Client').trim(),
+            statut: 'en_attente',
+            modePaiement: mode,
+            transactionId: transactionId || 'NV-TRX-' + uuidv4().substring(0, 8).toUpperCase(),
+            referenceClient: String(referenceClient).trim(),
+            messageClient: messageClient ? String(messageClient).trim() : null,
+        },
+        { transaction: t }
+    );
+
+    if (Array.isArray(du.parts) && du.parts.length) {
+        await PaiementPart.bulkCreate(
+            du.parts.map((x) => ({
+                paiementId: paiement.id,
+                fournisseurId: x.fournisseurId,
+                montant: Number(x.montant || 0),
+                commission: Number(x.commission || 0),
+                net: Number(x.net || 0),
+                taux: Number(x.taux || 0),
+            })),
+            { transaction: t }
+        );
     }
     return paiement;
 }
@@ -156,35 +258,70 @@ async function creerPaiement(du, { commandeId, reservationId, user, mode, teleph
 exports.createMobileMoneyPaiement = async (req, res) => {
     const t = await sequelize.transaction();
     try {
-        const { commandeId, reservationId, depot, telephone, nom, messageClient, referenceClient, modePaiement, numeroDestinataire } = req.body;
+        const {
+            commandeId,
+            reservationId,
+            depot,
+            telephone,
+            nom,
+            messageClient,
+            referenceClient,
+            modePaiement,
+            numeroDestinataire,
+        } = req.body;
 
         if (!req.user?.id) throw new ErreurPaiement(401, 'Session expirée ou utilisateur non identifié.');
-        if ([commandeId, reservationId, depot].filter(Boolean).length !== 1) throw new ErreurPaiement(400, 'Fournir commandeId, reservationId ou depot.');
-        if (!telephone || !String(telephone).trim()) throw new ErreurPaiement(400, 'Le téléphone est obligatoire.');
-        if (!referenceClient || !String(referenceClient).trim()) throw new ErreurPaiement(400, 'La référence de la transaction est obligatoire.');
+        if ([commandeId, reservationId, depot].filter(Boolean).length !== 1) {
+            throw new ErreurPaiement(400, 'Fournir commandeId, reservationId ou depot.');
+        }
+        if (!telephone || !String(telephone).trim()) {
+            throw new ErreurPaiement(400, 'Le téléphone est obligatoire.');
+        }
 
-        const mode = modePaiement || 'mobile_money';
+        await verifierCommandeAvantPaiement(commandeId, t);
+
+        const refClean =
+            String(referenceClient || '').trim() ||
+            `REF-${Date.now()}-${uuidv4().slice(0, 6).toUpperCase()}`;
+        const mode = normaliserModePaiement(modePaiement);
+
         const du = await calculerDu({ commandeId, reservationId, depotMontant: depot, user: req.user, t });
-        if (du.montant <= 0) throw new ErreurPaiement(409, 'Aucun montant à régler.');
+        if (Number(du.montant || 0) <= 0) throw new ErreurPaiement(409, 'Aucun montant à régler.');
 
         if (du.typePaiement !== 'DEPOT') {
             const existant = await paiementExistant(commandeId, reservationId, du.typePaiement, t);
             if (existant) {
-                throw new ErreurPaiement(409, existant.statut === 'valide' ? 'Déjà réglé.' : 'Un paiement est déjà en attente de validation.');
+                throw new ErreurPaiement(
+                    409,
+                    existant.statut === 'valide'
+                        ? 'Déjà réglé.'
+                        : 'Un paiement est déjà en attente de validation.'
+                );
             }
         }
 
-        const numCible = du.destinataire?.telephone || (numeroDestinataire ? String(numeroDestinataire).trim() : null);
+        const numCible =
+            du.destinataire?.telephone ||
+            (numeroDestinataire ? String(numeroDestinataire).trim() : null);
         const etiquette = du.multiPartenaires
             ? 'Commande multi-partenaires (compte Kanari)'
-            : (du.destinataire?.nom || 'destinataire');
+            : du.destinataire?.nom || 'destinataire';
         const messageFinal =
             messageClient?.trim() ||
             (numCible ? `Paiement vers ${etiquette} (${numCible})` : null);
 
         const paiement = await creerPaiement(
             du,
-            { commandeId, reservationId, user: req.user, mode, telephone, nom, messageClient: messageFinal, referenceClient },
+            {
+                commandeId,
+                reservationId,
+                user: req.user,
+                mode,
+                telephone,
+                nom,
+                messageClient: messageFinal,
+                referenceClient: refClean,
+            },
             t
         );
 
@@ -192,7 +329,7 @@ exports.createMobileMoneyPaiement = async (req, res) => {
         return res.status(201).json({
             success: true,
             message: "Paiement enregistré et transmis à l'administration pour validation.",
-            data: paiement
+            data: paiement,
         });
     } catch (e) {
         if (!t.finished) await t.rollback();
@@ -209,27 +346,51 @@ exports.payerParPortefeuille = async (req, res) => {
             throw new ErreurPaiement(400, 'Fournir commandeId, reservationId ou depot.');
         }
 
+        await verifierCommandeAvantPaiement(commandeId, t);
+
         const du = await calculerDu({ commandeId, reservationId, depotMontant: depot, user: req.user, t });
-        if (du.montant <= 0) throw new ErreurPaiement(409, 'Aucun montant à régler.');
+        if (Number(du.montant || 0) <= 0) throw new ErreurPaiement(409, 'Aucun montant à régler.');
         if (du.typePaiement !== 'DEPOT') {
             const existant = await paiementExistant(commandeId, reservationId, du.typePaiement, t);
-            if (existant) throw new ErreurPaiement(409, existant.statut === 'valide' ? 'Déjà réglé.' : 'Un paiement est déjà en attente de validation.');
+            if (existant) {
+                throw new ErreurPaiement(
+                    409,
+                    existant.statut === 'valide'
+                        ? 'Déjà réglé.'
+                        : 'Un paiement est déjà en attente de validation.'
+                );
+            }
         }
 
         const ref = 'WAL-' + uuidv4().substring(0, 8).toUpperCase();
-        const paiement = await creerPaiement(du, {
-            commandeId, reservationId, user: req.user, mode: 'portefeuille', telephone: req.user.telephone || 'portefeuille',
-            nom: req.user.nom, messageClient: 'Payé avec le portefeuille Kanari', referenceClient: ref, transactionId: ref
-        }, t);
+        const paiement = await creerPaiement(
+            du,
+            {
+                commandeId,
+                reservationId,
+                user: req.user,
+                mode: 'portefeuille',
+                telephone: req.user.telephone || 'portefeuille',
+                nom: req.user.nom,
+                messageClient: 'Payé avec le portefeuille Kanari',
+                referenceClient: ref,
+                transactionId: ref,
+            },
+            t
+        );
 
         await PF.debiterPortefeuille(req.user.id, du.montant, paiement.id, t);
         const { notifications } = await appliquerStatut(paiement, 'valide', { motif: null }, t);
         await t.commit();
 
-        for (const n of notifications) {
+        for (const n of notifications || []) {
             await notifierFournisseur(n.fournisseurId, n.title, n.body);
         }
-        return res.status(201).json({ success: true, message: 'Paiement effectué avec votre portefeuille.', data: paiement });
+        return res.status(201).json({
+            success: true,
+            message: 'Paiement effectué avec votre portefeuille.',
+            data: paiement,
+        });
     } catch (e) {
         if (!t.finished) await t.rollback();
         return reponseErreur(res, e, 'payerParPortefeuille');
@@ -246,13 +407,26 @@ exports.updateStatutPaiement = async (req, res) => {
         const p = await Paiement.findByPk(req.params.id, { transaction: t, lock: t.LOCK.UPDATE });
         if (!p) throw new ErreurPaiement(404, 'Paiement introuvable.');
 
+        if (p.statut === statut) {
+            await t.rollback();
+            return res.status(200).json({
+                success: true,
+                message: `Paiement déjà ${statut}.`,
+                data: p,
+            });
+        }
+
         const { notifications } = await appliquerStatut(p, statut, { motif }, t);
         await t.commit();
 
-        for (const n of notifications) {
+        for (const n of notifications || []) {
             await notifierFournisseur(n.fournisseurId, n.title, n.body);
         }
-        return res.status(200).json({ success: true, message: `Paiement mis à jour : ${statut}.`, data: p });
+        return res.status(200).json({
+            success: true,
+            message: `Paiement mis à jour : ${statut}.`,
+            data: p,
+        });
     } catch (e) {
         if (!t.finished) await t.rollback();
         return reponseErreur(res, e, 'updateStatutPaiement');
@@ -263,10 +437,19 @@ const choisirPaiement = (liste) => {
     const pays = [...(liste || [])].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     return pays.find((p) => ['valide', 'en_attente'].includes(p.statut)) || pays[0] || null;
 };
-const resumePaiement = (p) => (p ? {
-    id: p.id, statut: p.statut, transactionId: p.transactionId, modePaiement: p.modePaiement,
-    referenceClient: p.referenceClient, motif: p.motif, date: p.confirmationDate || p.createdAt
-} : null);
+
+const resumePaiement = (p) =>
+    p
+        ? {
+              id: p.id,
+              statut: p.statut,
+              transactionId: p.transactionId,
+              modePaiement: p.modePaiement,
+              referenceClient: p.referenceClient,
+              motif: p.motif,
+              date: p.confirmationDate || p.createdAt,
+          }
+        : null;
 
 exports.getClientMissions = async (req, res) => {
     try {
@@ -275,9 +458,9 @@ exports.getClientMissions = async (req, res) => {
             attributes: ['id', 'serviceNom', 'statut', 'modePaiement', 'fournisseurId', 'createdAt'],
             include: [
                 { model: BonIntervention, as: 'bonIntervention', required: false },
-                { model: Paiement, as: 'paiements', required: false, where: { typePaiement: 'MISSION' } }
+                { model: Paiement, as: 'paiements', required: false, where: { typePaiement: 'MISSION' } },
             ],
-            order: [['createdAt', 'DESC']]
+            order: [['createdAt', 'DESC']],
         });
 
         const data = reservations.map((r) => {
@@ -285,7 +468,10 @@ exports.getClientMissions = async (req, res) => {
             const paiement = choisirPaiement(r.paiements);
             const direct = MODES_DIRECTS.includes(r.modePaiement);
             const montant = bon
-                ? Number(bon.montantFinal ?? (Number(bon.montantMainOeuvre || 0) + Number(bon.montantPiecesOutils || 0)))
+                ? Number(
+                      bon.montantFinal ??
+                          Number(bon.montantMainOeuvre || 0) + Number(bon.montantPiecesOutils || 0)
+                  )
                 : null;
 
             let etat;
@@ -300,19 +486,24 @@ exports.getClientMissions = async (req, res) => {
             else etat = 'a_payer';
 
             return {
-                reservationId: r.id, serviceNom: r.serviceNom, statutMission: r.statut, modePaiement: r.modePaiement,
+                reservationId: r.id,
+                serviceNom: r.serviceNom,
+                statutMission: r.statut,
+                modePaiement: r.modePaiement,
                 montant,
                 mainOeuvre: bon ? Number(bon.montantMainOeuvre || 0) : null,
                 pieces: bon ? Number(bon.montantPiecesOutils || 0) : null,
-                etat, paiement: resumePaiement(paiement)
+                etat,
+                paiement: resumePaiement(paiement),
             };
         });
 
         const cmds = await Commande.findAll({
             where: { clientId: req.user.id },
             include: [{ model: Paiement, as: 'paiements', required: false, where: { typePaiement: 'COMMANDE' } }],
-            order: [['createdAt', 'DESC']]
+            order: [['createdAt', 'DESC']],
         });
+
         const commandes = cmds.map((c) => {
             const paiement = choisirPaiement(c.paiements);
             const statutCmd = String(c.statut || '').toUpperCase();
@@ -323,22 +514,36 @@ exports.getClientMissions = async (req, res) => {
             else if (statutCmd === 'ANNULEE' || statutCmd === 'ANNULÉE') etat = 'annulee';
             else if (paiement?.statut === 'rejete') etat = 'rejete';
             else etat = 'a_payer';
+
             return {
-                commandeId: c.id, montant: Number(c.montantTotal), etat, statutCommande: c.statut,
-                date: c.createdAt, paiement: resumePaiement(paiement)
+                commandeId: c.id,
+                montant: Number(c.montantTotal),
+                etat,
+                statutCommande: c.statut,
+                modeLivraison: c.modeLivraison,
+                statutFraisLivraison: c.statutFraisLivraison,
+                codeConfirmation: c.codeConfirmation,
+                date: c.createdAt,
+                paiement: resumePaiement(paiement),
             };
         });
 
-        const somme = (arr, etat) => arr.filter((x) => x.etat === etat).reduce((s, x) => s + (x.montant || 0), 0);
+        const somme = (arr, etat) =>
+            arr.filter((x) => x.etat === etat).reduce((s, x) => s + (x.montant || 0), 0);
+
         return res.json({
-            success: true, data, commandes,
+            success: true,
+            data,
+            commandes,
             totaux: {
                 paye: somme(data, 'paye') + somme(commandes, 'paye'),
                 enAttente: somme(data, 'en_attente') + somme(commandes, 'en_attente'),
-                aPayer: somme(data, 'a_payer') + somme(commandes, 'a_payer')
-            }
+                aPayer: somme(data, 'a_payer') + somme(commandes, 'a_payer'),
+            },
         });
-    } catch (e) { return reponseErreur(res, e, 'getClientMissions'); }
+    } catch (e) {
+        return reponseErreur(res, e, 'getClientMissions');
+    }
 };
 
 exports.getPortefeuilleFournisseur = async (req, res) => {
@@ -353,42 +558,81 @@ exports.getPortefeuilleFournisseur = async (req, res) => {
 
         const parts = await PaiementPart.findAll({ where: { fournisseurId: fid } });
         const idsParts = [...new Set(parts.map((x) => x.paiementId).filter(Boolean))];
-        const partParPaiement = new Map(parts.map((x) => [x.paiementId, x]));
+        const partParPaiement = new Map();
+        for (const x of parts) {
+            if (!x.paiementId) continue;
+            const prev = partParPaiement.get(x.paiementId) || {
+                montant: 0,
+                commission: 0,
+                net: 0,
+                taux: Number(x.taux || 0),
+            };
+            partParPaiement.set(x.paiementId, {
+                montant: prev.montant + Number(x.montant || 0),
+                commission: prev.commission + Number(x.commission || 0),
+                net: prev.net + Number(x.net || 0),
+                taux: Number(x.taux ?? prev.taux ?? 0),
+            });
+        }
+
         const avecParts = idsParts.length
             ? await Paiement.findAll({ where: { id: { [Op.in]: idsParts }, typePaiement: TYPES, statut: STATUTS } })
             : [];
         const anciens = await Paiement.findAll({
             where: {
-                fournisseurId: fid, typePaiement: TYPES, statut: STATUTS,
-                ...(idsParts.length ? { id: { [Op.notIn]: idsParts } } : {})
-            }
+                fournisseurId: fid,
+                typePaiement: TYPES,
+                statut: STATUTS,
+                ...(idsParts.length ? { id: { [Op.notIn]: idsParts } } : {}),
+            },
         });
 
         const ligne = (p, part) => ({
-            id: p.id, type: p.typePaiement, commandeId: p.commandeId, reservationId: p.reservationId,
+            id: p.id,
+            type: p.typePaiement,
+            commandeId: p.commandeId,
+            reservationId: p.reservationId,
             referenceCompteRecepteur: `CPT-FRN-${fid}`,
             montant: Number(part ? part.montant : p.montant),
             commission: Number(part ? part.commission : p.commissionKanari),
             net: Number(part ? part.net : p.montantNet),
             taux: Number(part ? part.taux : p.tauxCommission),
-            statut: p.statut, modePaiement: p.modePaiement, transactionId: p.transactionId,
-            date: p.confirmationDate || p.createdAt
+            statut: p.statut,
+            modePaiement: p.modePaiement,
+            transactionId: p.transactionId,
+            date: p.confirmationDate || p.createdAt,
         });
-        const toutes = [...avecParts.map((p) => ligne(p, partParPaiement.get(p.id))), ...anciens.map((p) => ligne(p))]
-            .sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 300);
+
+        const toutes = [
+            ...avecParts.map((p) => ligne(p, partParPaiement.get(p.id))),
+            ...anciens.map((p) => ligne(p)),
+        ]
+            .sort((a, b) => new Date(b.date) - new Date(a.date))
+            .slice(0, 300);
+
         const encaissements = toutes.filter((x) => x.statut === 'valide');
         const enAttente = toutes.filter((x) => x.statut === 'en_attente');
 
         const directes = await Reservation.findAll({
-            where: { fournisseurId: fid, modePaiement: { [Op.in]: MODES_DIRECTS }, commissionStatut: { [Op.in]: ['en_attente', 'en_retard'] } },
+            where: {
+                fournisseurId: fid,
+                modePaiement: { [Op.in]: MODES_DIRECTS },
+                commissionStatut: { [Op.in]: ['en_attente', 'en_retard'] },
+            },
             attributes: ['id', 'serviceNom', 'commissionStatut', 'commissionDateLimite'],
-            include: [{
-                model: BonIntervention, as: 'bonIntervention', required: true,
-                where: { [Op.or]: [{ valide: true }, { valideParAdmin: true }] }
-            }]
+            include: [
+                {
+                    model: BonIntervention,
+                    as: 'bonIntervention',
+                    required: true,
+                    where: { [Op.or]: [{ valide: true }, { valideParAdmin: true }] },
+                },
+            ],
         });
+
         const depots = await Paiement.findAll({
-            where: { fournisseurId: fid, typePaiement: 'COMMISSION', statut: 'en_attente' }, attributes: ['reservationId']
+            where: { fournisseurId: fid, typePaiement: 'COMMISSION', statut: 'en_attente' },
+            attributes: ['reservationId'],
         });
         const enVerification = new Set(depots.map((d) => d.reservationId));
         const maintenant = Date.now();
@@ -397,13 +641,20 @@ exports.getPortefeuilleFournisseur = async (req, res) => {
             .map((r) => {
                 const bon = r.bonIntervention;
                 const limite = r.commissionDateLimite ? new Date(r.commissionDateLimite) : null;
-                const retard = r.commissionStatut === 'en_retard' || (!!limite && limite.getTime() < maintenant);
+                const retard =
+                    r.commissionStatut === 'en_retard' || (!!limite && limite.getTime() < maintenant);
                 return {
-                    reservationId: r.id, serviceNom: r.serviceNom,
-                    montantMission: Number(bon.montantFinal || 0), commission: commissionDuBon(bon),
-                    dateLimite: limite, retard,
-                    joursRetard: retard && limite ? Math.max(1, Math.ceil((maintenant - limite.getTime()) / 86400000)) : 0,
-                    depotEnVerification: enVerification.has(r.id)
+                    reservationId: r.id,
+                    serviceNom: r.serviceNom,
+                    montantMission: Number(bon.montantFinal || 0),
+                    commission: commissionDuBon(bon),
+                    dateLimite: limite,
+                    retard,
+                    joursRetard:
+                        retard && limite
+                            ? Math.max(1, Math.ceil((maintenant - limite.getTime()) / 86400000))
+                            : 0,
+                    depotEnVerification: enVerification.has(r.id),
                 };
             })
             .filter((c) => c.commission > 0)
@@ -414,13 +665,21 @@ exports.getPortefeuilleFournisseur = async (req, res) => {
             success: true,
             referenceCompteRecepteur: `CPT-FRN-${fid}`,
             totaux: {
-                solde: Number(solde?.solde || 0), totalGagne: Number(solde?.totalGagne || 0), totalRetire: Number(solde?.totalRetire || 0),
-                brut: somme(encaissements, 'montant'), commission: somme(encaissements, 'commission'), net: somme(encaissements, 'net'),
+                solde: Number(solde?.solde || 0),
+                totalGagne: Number(solde?.totalGagne || 0),
+                totalRetire: Number(solde?.totalRetire || 0),
+                brut: somme(encaissements, 'montant'),
+                commission: somme(encaissements, 'commission'),
+                net: somme(encaissements, 'net'),
                 enAttenteNet: somme(enAttente, 'net'),
                 commissionsDues: somme(commissionsDues, 'commission'),
-                commissionsEnRetard: somme(commissionsDues.filter((c) => c.retard), 'commission')
+                commissionsEnRetard: somme(commissionsDues.filter((c) => c.retard), 'commission'),
             },
-            encaissements, enAttente, commissionsDues
+            encaissements,
+            enAttente,
+            commissionsDues,
         });
-    } catch (e) { return reponseErreur(res, e, 'getPortefeuilleFournisseur'); }
+    } catch (e) {
+        return reponseErreur(res, e, 'getPortefeuilleFournisseur');
+    }
 };

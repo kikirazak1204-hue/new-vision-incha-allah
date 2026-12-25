@@ -17,6 +17,12 @@ router.get('/fournisseur', authorize('fournisseur', 'admin'), commandeController
 // Liste (filtrée selon le rôle dans le contrôleur)
 router.get('/', commandeController.getAll);
 
+// Définir les frais de livraison (mode Kanari "à définir")
+router.patch('/:id/frais-livraison', authorize('admin', 'fournisseur'), commandeController.definirFraisLivraison);
+
+// Validation de la remise avec le code à 6 chiffres
+router.post('/:id/confirmer-livraison', authorize('fournisseur', 'admin', 'utilisateur'), commandeController.confirmerLivraison);
+
 // Détails (contrôle de propriété / rôle dans le contrôleur)
 router.get('/:id', commandeController.getById);
 

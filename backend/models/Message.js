@@ -8,7 +8,13 @@ const Message = sequelize.define('Message', {
     fournisseurId: { type: DataTypes.INTEGER, allowNull: true },
     clientId: { type: DataTypes.INTEGER, allowNull: true },
     senderId: { type: DataTypes.INTEGER, allowNull: false },
-    contenu: { type: DataTypes.TEXT, allowNull: false },
+    type: {
+        type: DataTypes.ENUM('texte', 'audio'),
+        defaultValue: 'texte',
+        allowNull: false
+    },
+    contenu: { type: DataTypes.TEXT, allowNull: true },
+    audioUrl: { type: DataTypes.STRING, allowNull: true },
     lu: { type: DataTypes.BOOLEAN, defaultValue: false },
 }, {
     tableName: 'messages',
