@@ -1,7 +1,36 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 
-const API_URL =
-  import.meta.env.VITE_API_URL || 'https://newvision-backend.onrender.com';
+const API_URL = (
+  import.meta.env.VITE_API_URL || 'https://newvision-backend.onrender.com'
+).replace(/\/$/, '');
+
+const resolveMediaUrl = (url) => {
+  if (!url) return '';
+  if (/^(https?:|blob:|data:)/i.test(url)) return url;
+  return `${API_URL}${url.startsWith('/') ? '' : '/'}${url}`;
+};
+
+const formatHeure = (dateStr) => {
+  if (!dateStr) return '';
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+};
+
+const formatDuree = (sec) => {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${r < 10 ? '0' : ''}${r}`;
+};
+
+const getInitiales = (nom = '?') =>
+  String(nom)
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('') || '?';
 
 export default function DrawerMessagePartenaire({
   ouvert,
@@ -9,11 +38,47 @@ export default function DrawerMessagePartenaire({
   onFermer,
   onClose,
   produit,
+  reservationId = null,
   token,
+  user,
   userId,
+  clientId: clientIdProp,
+  interlocuteur,
 }) {
   const isOpen = Boolean(ouvert ?? open);
   const handleClose = onFermer ?? onClose;
+
+  const currentUserId =
+    userId ?? user?.id ?? user?._id ?? user?.userId ?? null;
+  const currentUserName =
+    user?.nom ?? user?.name ?? user?.prenom ?? 'Vous';
+
+  const produitId = produit?.id ?? produit?._id ?? null;
+  const fournisseurUserId =
+    produit?.fournisseur?.userId ?? produit?.fournisseurUserId ?? null;
+
+  const isPartnerUser = Boolean(
+    user?.role === 'partenaire' ||
+      user?.role === 'prestataire' ||
+      user?.role === 'vendeur' ||
+      user?.role === 'fournisseur' ||
+      user?.role === 'admin' ||
+      (currentUserId != null &&
+        fournisseurUserId != null &&
+        String(currentUserId) === String(fournisseurUserId))
+  );
+
+  // Côté routeur : le partenaire doit passer clientId ; le client utilise son propre id
+  const clientIdCible = isPartnerUser
+    ? Number(clientIdProp ?? interlocuteur?.id ?? interlocuteur?.clientId) || null
+    : Number(currentUserId) || null;
+
+  const nomInterlocuteur =
+    interlocuteur?.nom ??
+    produit?.fournisseur?.nom ??
+    produit?.partenaireNom ??
+    produit?.vendeurNom ??
+    (isPartnerUser ? 'Client' : 'Partenaire Kanari');
 
   const [messages, setMessages] = useState([]);
   const [texte, setTexte] = useState('');
@@ -21,107 +86,161 @@ export default function DrawerMessagePartenaire({
   const [sending, setSending] = useState(false);
   const [erreur, setErreur] = useState('');
 
-  // États pour l'enregistrement vocal
+  // Enregistrement vocal
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const timerRef = useRef(null);
   const endRef = useRef(null);
+  const prevCountRef = useRef(0);
 
-  const produitId = produit?.id ?? produit?._id;
-  const partenaireId =
-    produit?.vendeurId ??
-    produit?.prestataireId ??
-    produit?.boutiqueId ??
-    produit?.ownerId;
+  const chargerMessages = useCallback(
+    async (silencieux = false) => {
+      if (!isOpen) return;
+      if (!reservationId && !produitId) return;
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isOpen]);
+      if (isPartnerUser && !reservationId && !clientIdCible) {
+        if (!silencieux) {
+          setErreur('Sélectionne une conversation client pour ouvrir ce fil.');
+        }
+        return;
+      }
 
-  // Chargement de l'historique à l'ouverture
-  useEffect(() => {
-    if (!isOpen || !produitId) return;
+      if (!silencieux) {
+        setLoading(true);
+        setErreur('');
+      }
 
-    let cancelled = false;
-    const chargerMessages = async () => {
-      setLoading(true);
-      setErreur('');
       try {
-        const res = await fetch(
-          `${API_URL}/api/messages/produit/${produitId}`,
-          {
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-          }
-        );
+        const url = reservationId
+          ? `${API_URL}/api/messages/${reservationId}`
+          : `${API_URL}/api/messages/produit/${produitId}${
+              clientIdCible ? `?clientId=${encodeURIComponent(clientIdCible)}` : ''
+            }`;
+
+        const res = await fetch(url, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+
         if (!res.ok) {
-          if (!cancelled) setMessages([]);
+          const errData = await res.json().catch(() => ({}));
+          if (!silencieux) {
+            setErreur(
+              errData?.message || `Impossible de charger la discussion (HTTP ${res.status}).`
+            );
+          }
           return;
         }
+
         const data = await res.json();
-        const liste = Array.isArray(data)
-          ? data
+        const liste = Array.isArray(data?.data)
+          ? data.data
           : Array.isArray(data?.messages)
           ? data.messages
+          : Array.isArray(data)
+          ? data
           : [];
-        if (!cancelled) setMessages(liste);
+
+        setMessages(liste);
+        setErreur('');
       } catch {
-        if (!cancelled) setMessages([]);
+        if (!silencieux) {
+          setErreur('Connexion au serveur impossible. Vérifie ta connexion.');
+        }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!silencieux) setLoading(false);
       }
-    };
+    },
+    [isOpen, reservationId, produitId, clientIdCible, isPartnerUser, token]
+  );
 
-    chargerMessages();
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, produitId, token]);
+  // Chargement initial + polling temps réel toutes les 4s
+  useEffect(() => {
+    if (!isOpen) return;
+    chargerMessages(false);
+    const interval = setInterval(() => chargerMessages(true), 4000);
+    return () => clearInterval(interval);
+  }, [isOpen, chargerMessages]);
 
-  // Nettoyage du micro si on ferme le tiroir
+  // Scroll auto uniquement quand un nouveau message arrive
+  useEffect(() => {
+    if (messages.length > prevCountRef.current) {
+      endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+    prevCountRef.current = messages.length;
+  }, [messages]);
+
+  const arreterEnregistrement = useCallback((annuler = false) => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (annuler) {
+      audioChunksRef.current = [];
+    }
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state !== 'inactive'
+    ) {
+      mediaRecorderRef.current.stop();
+    }
+    setRecording(false);
+    setRecordSeconds(0);
+  }, []);
+
   useEffect(() => {
     if (!isOpen && recording) {
       arreterEnregistrement(true);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
+  }, [isOpen, recording, arreterEnregistrement]);
 
   const envoyerMessageTexte = async (e) => {
     e.preventDefault();
     const contenu = texte.trim();
     if (!contenu || sending) return;
 
+    if (isPartnerUser && !reservationId && !clientIdCible) {
+      setErreur('clientId requis pour répondre à ce client.');
+      return;
+    }
+
     setSending(true);
     setErreur('');
 
-    const nouveauMsg = {
-      id: `local_${Date.now()}`,
-      type: 'text',
-      contenu,
-      senderId: userId || 'me',
-      createdAt: new Date().toISOString(),
-    };
-
-    setMessages((prev) => [...prev, nouveauMsg]);
-    setTexte('');
-
     try {
-      await fetch(`${API_URL}/api/messages`, {
+      const body = {
+        contenu,
+        ...(reservationId ? { reservationId } : { produitId }),
+        ...(isPartnerUser && clientIdCible ? { clientId: clientIdCible } : {}),
+      };
+
+      const res = await fetch(`${API_URL}/api/messages`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({
-          produitId,
-          partenaireId,
-          type: 'text',
-          contenu,
-        }),
+        body: JSON.stringify(body),
       });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErreur(
+          data?.message || `Échec de l'envoi (HTTP ${res.status}).`
+        );
+        return;
+      }
+
+      const saved = data?.data ?? data?.message;
+      if (saved) {
+        setMessages((prev) => [...prev, saved]);
+      } else {
+        await chargerMessages(true);
+      }
+      setTexte('');
     } catch {
-      setErreur("Message affiché localement (connexion au serveur en attente).");
+      setErreur("Impossible d'envoyer le message (serveur injoignable).");
     } finally {
       setSending(false);
     }
@@ -129,14 +248,28 @@ export default function DrawerMessagePartenaire({
 
   const demarrerEnregistrement = async () => {
     setErreur('');
+    if (isPartnerUser && !reservationId && !clientIdCible) {
+      setErreur('clientId requis pour envoyer un vocal à ce client.');
+      return;
+    }
+
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setErreur("L'enregistrement vocal n'est pas supporté sur ce navigateur.");
+      setErreur("Ton navigateur ne supporte pas l'enregistrement vocal.");
       return;
     }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : '';
+
+      const mediaRecorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
       mediaRecorderRef.current = mediaRecorder;
       audioChunksRef.current = [];
 
@@ -150,36 +283,49 @@ export default function DrawerMessagePartenaire({
         stream.getTracks().forEach((track) => track.stop());
         if (audioChunksRef.current.length === 0) return;
 
+        const dureeFinale = recordSeconds;
         const audioBlob = new Blob(audioChunksRef.current, {
           type: mediaRecorder.mimeType || 'audio/webm',
         });
-        const audioUrl = URL.createObjectURL(audioBlob);
 
-        const msgVocal = {
-          id: `vocal_${Date.now()}`,
-          type: 'audio',
-          audioUrl,
-          duree: recordSeconds,
-          senderId: userId || 'me',
-          createdAt: new Date().toISOString(),
-        };
-        setMessages((prev) => [...prev, msgVocal]);
-
-        // Envoi vers le backend (FormData)
+        setSending(true);
         try {
           const formData = new FormData();
           formData.append('audio', audioBlob, `vocal-${Date.now()}.webm`);
-          if (produitId) formData.append('produitId', produitId);
-          if (partenaireId) formData.append('partenaireId', partenaireId);
-          formData.append('type', 'audio');
+          if (reservationId) {
+            formData.append('reservationId', String(reservationId));
+          } else if (produitId) {
+            formData.append('produitId', String(produitId));
+          }
+          if (isPartnerUser && clientIdCible) {
+            formData.append('clientId', String(clientIdCible));
+          }
+          formData.append('duree', String(dureeFinale));
 
-          await fetch(`${API_URL}/api/messages/audio`, {
+          const res = await fetch(`${API_URL}/api/messages/audio`, {
             method: 'POST',
             headers: token ? { Authorization: `Bearer ${token}` } : {},
             body: formData,
           });
+
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setErreur(
+              data?.message || `Échec de l'envoi vocal (HTTP ${res.status}).`
+            );
+            return;
+          }
+
+          const saved = data?.data ?? data?.message;
+          if (saved) {
+            setMessages((prev) => [...prev, saved]);
+          } else {
+            await chargerMessages(true);
+          }
         } catch {
-          // Le vocal reste lisible immédiatement dans la discussion
+          setErreur("Erreur réseau pendant l'envoi du message vocal.");
+        } finally {
+          setSending(false);
         }
       };
 
@@ -190,103 +336,181 @@ export default function DrawerMessagePartenaire({
         setRecordSeconds((s) => s + 1);
       }, 1000);
     } catch {
-      setErreur("Accès au microphone refusé. Autorise le micro dans ton navigateur.");
+      setErreur('Accès au microphone refusé. Autorise le micro dans le navigateur.');
     }
-  };
-
-  const arreterEnregistrement = (annuler = false) => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (annuler) {
-      audioChunksRef.current = [];
-    }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-    }
-    setRecording(false);
-    setRecordSeconds(0);
-  };
-
-  const formatDuree = (sec) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
   if (!isOpen) return null;
 
   return (
     <div
-      className="fixed inset-0 z-[90] flex justify-end bg-black/40"
+      className="fixed inset-0 z-[95] flex justify-end bg-[#071120]/55 backdrop-blur-[2px]"
       onClick={handleClose}
     >
       <div
-        className="flex h-full w-full max-w-md flex-col bg-white shadow-xl"
+        className="flex h-full w-full max-w-md flex-col bg-[#f4f6fa] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* En-tête */}
-        <div className="flex items-center justify-between border-b px-4 py-3">
-          <div>
-            <h2 className="text-base font-semibold text-[#10213b]">
-              Message partenaire
-            </h2>
-            {produit?.nom && (
-              <p className="text-xs text-slate-500">{produit.nom}</p>
-            )}
+        <div className="bg-gradient-to-r from-[#0d1d36] to-[#173056] px-4 py-3.5 text-white shadow-md">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/15 text-sm font-bold ring-1 ring-white/25">
+                {getInitiales(nomInterlocuteur)}
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h2 className="truncate text-sm font-semibold">
+                    {nomInterlocuteur}
+                  </h2>
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                </div>
+                <p className="truncate text-[11px] text-white/75">
+                  {isPartnerUser ? 'Client intéressé' : 'Partenaire vérifié'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleClose}
+              aria-label="Fermer la messagerie"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-sm hover:bg-white/20"
+            >
+              ✕
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleClose}
-            className="rounded-lg px-2 py-1 text-sm font-medium text-slate-600 hover:bg-slate-100"
-          >
-            Fermer
-          </button>
+
+          {produit && (
+            <div className="mt-3 flex items-center gap-3 rounded-xl bg-white/10 p-2 backdrop-blur-sm">
+              {produit.image || produit.imageUrl ? (
+                <img
+                  src={resolveMediaUrl(produit.image || produit.imageUrl)}
+                  alt={produit.nom || 'Produit'}
+                  className="h-10 w-10 rounded-lg object-cover ring-1 ring-white/20"
+                />
+              ) : (
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/15 text-base">
+                  🛍️
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-semibold text-white">
+                  {produit.nom || 'Article'}
+                </p>
+                {produit.prix != null && (
+                  <p className="text-[11px] text-amber-300">
+                    {Number(produit.prix).toLocaleString('fr-FR')} FCFA
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Fil de discussion */}
-        <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50 p-4">
+        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
           {loading && (
-            <p className="text-center text-xs text-slate-500">
-              Chargement des messages...
-            </p>
+            <div className="flex justify-center py-6">
+              <span className="rounded-full bg-white px-4 py-1.5 text-xs font-medium text-slate-500 shadow-sm">
+                Chargement de la conversation…
+              </span>
+            </div>
           )}
 
-          {!loading && messages.length === 0 && (
-            <p className="rounded-xl bg-white p-3 text-center text-sm text-slate-500 shadow-sm">
-              Aucun message pour le moment. Écris un message ou envoie un vocal au partenaire.
-            </p>
+          {!loading && messages.length === 0 && !erreur && (
+            <div className="mx-auto mt-10 max-w-xs rounded-2xl border border-slate-200 bg-white p-5 text-center shadow-sm">
+              <p className="text-2xl">💬</p>
+              <p className="mt-2 text-sm font-semibold text-[#10213b]">
+                Démarre la discussion
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                Écris un message ou envoie un vocal au sujet de ce produit.
+              </p>
+            </div>
           )}
 
           {messages.map((msg, idx) => {
-            const isMe = !userId || String(msg.senderId) === String(userId) || msg.senderId === 'me';
+            const exp = msg.expediteur || null;
+            const senderId = exp?.id ?? msg.senderId ?? null;
+            const isMe =
+              currentUserId != null &&
+              senderId != null &&
+              String(senderId) === String(currentUserId);
+
+            const roleRaw = exp?.role || '';
+            const roleLabel =
+              roleRaw === 'partenaire' ||
+              roleRaw === 'prestataire' ||
+              roleRaw === 'vendeur' ||
+              roleRaw === 'fournisseur'
+                ? 'Partenaire'
+                : roleRaw === 'client'
+                ? 'Client'
+                : isMe
+                ? isPartnerUser
+                  ? 'Partenaire'
+                  : 'Client'
+                : isPartnerUser
+                ? 'Client'
+                : 'Partenaire';
+
+            const auteurNom = isMe ? currentUserName : exp?.nom || nomInterlocuteur;
+
+            const audioSrc = resolveMediaUrl(msg.audioUrl || msg.url);
+            const isAudio = msg.type === 'audio' || Boolean(audioSrc);
+
             return (
               <div
                 key={msg.id || idx}
-                className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}
+                className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
               >
+                <div className="mb-1 flex items-center gap-1.5 px-1 text-[10px]">
+                  <span className="font-semibold text-slate-700">
+                    {isMe ? 'Vous' : auteurNom}
+                  </span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 font-medium ${
+                      roleLabel === 'Partenaire'
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-blue-100 text-blue-800'
+                    }`}
+                  >
+                    {roleLabel}
+                  </span>
+                  <span className="text-slate-400">
+                    {formatHeure(msg.createdAt)}
+                  </span>
+                </div>
+
                 <div
-                  className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm shadow-sm ${
+                  className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm shadow-sm ${
                     isMe
-                      ? 'bg-[#10213b] text-white'
-                      : 'bg-white text-slate-800'
+                      ? 'rounded-tr-sm bg-[#10213b] text-white'
+                      : 'rounded-tl-sm border border-slate-200/80 bg-white text-slate-800'
                   }`}
                 >
-                  {msg.type === 'audio' || msg.audioUrl ? (
-                    <div className="flex flex-col gap-1">
-                      <span className="text-[11px] opacity-80">
-                        Message vocal {msg.duree ? `(${formatDuree(msg.duree)})` : ''}
-                      </span>
-                      <audio
-                        controls
-                        src={msg.audioUrl || msg.url}
-                        className="h-8 w-56 max-w-full"
-                      />
+                  {isAudio ? (
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] opacity-85">
+                        <span>🎙️ Message vocal</span>
+                        {msg.duree ? <span>{formatDuree(msg.duree)}</span> : null}
+                      </div>
+                      {audioSrc ? (
+                        <audio
+                          controls
+                          preload="metadata"
+                          src={audioSrc}
+                          className="h-9 w-60 max-w-full"
+                        />
+                      ) : (
+                        <p className="text-xs italic opacity-75">
+                          Audio indisponible sur le serveur.
+                        </p>
+                      )}
                     </div>
                   ) : (
-                    <p className="whitespace-pre-wrap break-words">
-                      {msg.contenu || msg.texte || msg.message}
+                    <p className="whitespace-pre-wrap break-words leading-relaxed">
+                      {msg.contenu}
                     </p>
                   )}
                 </div>
@@ -297,61 +521,66 @@ export default function DrawerMessagePartenaire({
         </div>
 
         {erreur && (
-          <div className="border-t bg-amber-50 px-4 py-1.5 text-xs text-amber-800">
+          <div className="border-t border-red-200 bg-red-50 px-4 py-2 text-xs font-medium text-red-700">
             {erreur}
           </div>
         )}
 
-        {/* Barre d'envoi (texte + vocal) */}
-        <div className="border-t bg-white p-3">
+        {/* Zone de saisie */}
+        <div className="border-t border-slate-200 bg-white p-3">
           {recording ? (
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-red-50 px-3 py-2">
+            <div className="flex items-center justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 px-3 py-2.5">
               <div className="flex items-center gap-2">
                 <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-600" />
-                <span className="text-sm font-medium text-red-700">
-                  Enregistrement... {formatDuree(recordSeconds)}
+                <span className="text-xs font-semibold text-red-700">
+                  Enregistrement… {formatDuree(recordSeconds)}
                 </span>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => arreterEnregistrement(true)}
-                  className="rounded-lg px-2 py-1 text-xs font-medium text-slate-600 hover:bg-white"
+                  className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-white"
                 >
                   Annuler
                 </button>
                 <button
                   type="button"
                   onClick={() => arreterEnregistrement(false)}
-                  className="rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700"
+                  disabled={sending}
+                  className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-red-700 disabled:opacity-50"
                 >
-                  Envoyer le vocal
+                  Envoyer
                 </button>
               </div>
             </div>
           ) : (
-            <form onSubmit={envoyerMessageTexte} className="flex items-center gap-2">
+            <form
+              onSubmit={envoyerMessageTexte}
+              className="flex items-center gap-2"
+            >
               <button
                 type="button"
                 onClick={demarrerEnregistrement}
-                title="Enregistrer un message vocal"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 text-slate-700 hover:bg-slate-100"
+                disabled={sending}
+                title="Envoyer un message vocal"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-base text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
               >
-                🎤
+                🎙️
               </button>
               <input
                 type="text"
                 value={texte}
                 onChange={(e) => setTexte(e.target.value)}
-                placeholder="Écrire un message..."
-                className="flex-1 rounded-full border border-slate-200 px-4 py-2 text-sm outline-none focus:border-[#10213b]"
+                placeholder="Écrire un message…"
+                className="flex-1 rounded-full border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-900 outline-none transition focus:border-[#10213b] focus:bg-white"
               />
               <button
                 type="submit"
                 disabled={sending || !texte.trim()}
-                className="rounded-full bg-[#10213b] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                className="rounded-full bg-[#10213b] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#193258] disabled:opacity-45"
               >
-                Envoyer
+                {sending ? '…' : 'Envoyer'}
               </button>
             </form>
           )}
