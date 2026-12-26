@@ -6,32 +6,57 @@ const getFournisseurConnecte = async (req, res) => {
         if (!req.user?.id) {
             return res.status(401).json({ success: false, message: 'Non authentifié.' });
         }
+
+        // 1. Requête principale légère
         const fournisseur = await Fournisseur.findOne({
             where: { userId: req.user.id },
             include: [
-                { model: Service, as: 'serviceFournisseur' },
-                { model: Produit, as: 'produitsFournisseur' },
+                { model: Service, as: 'serviceFournisseur', required: false },
+                { model: Produit, as: 'produitsFournisseur', required: false },
                 {
                     model: User,
                     as: 'userFournisseur',
-                    attributes: ['id', 'nom', 'prenom', 'ville', 'email', 'telephone', 'statut_compte']
-                },
-                {
-                    model: Facture,
-                    as: 'facturesFournisseur',
-                    include: [
-                        { model: Commande, as: 'factureCommande' },
-                        { model: User, as: 'factureClient' }
-                    ]
+                    attributes: ['id', 'nom', 'prenom', 'ville', 'email', 'telephone', 'statut_compte'],
+                    required: false
                 }
             ]
         });
+
         if (!fournisseur) {
             return res.status(404).json({ success: false, message: 'Profil fournisseur introuvable.' });
         }
-        return res.status(200).json({ success: true, data: fournisseur });
+
+        // 2. Chargement séparé des factures pour ne jamais bloquer le dashboard
+        let facturesFournisseur = [];
+        try {
+            facturesFournisseur = await Facture.findAll({
+                where: { fournisseurId: fournisseur.id },
+                include: [
+                    {
+                        model: Commande,
+                        as: 'factureCommande',
+                        required: false,
+                        include: [
+                            {
+                                model: User,
+                                as: 'clientCommande',
+                                attributes: ['id', 'nom', 'prenom', 'telephone', 'ville'],
+                                required: false
+                            }
+                        ]
+                    }
+                ]
+            });
+        } catch (factureErr) {
+            console.error('⚠️ Factures fournisseur non chargées:', factureErr.message);
+        }
+
+        const data = fournisseur.toJSON ? fournisseur.toJSON() : { ...fournisseur };
+        data.facturesFournisseur = facturesFournisseur;
+
+        return res.status(200).json({ success: true, data });
     } catch (err) {
-        console.error('❌ Erreur getFournisseurConnecte:', err.message);
+        console.error('❌ Erreur getFournisseurConnecte:', err.name, err.message, err.sql || '');
         return res.status(500).json({ success: false, message: 'Erreur serveur.' });
     }
 };
@@ -73,7 +98,6 @@ const createFournisseur = async (req, res) => {
             return res.status(409).json({ success: false, message: 'Vous avez déjà un profil prestataire.' });
         }
 
-        // Informations sans colonne dédiée : regroupées dans la description (lisible par l'admin)
         let servicesTxt = '';
         try { servicesTxt = JSON.parse(serviceNames || '[]').join(', '); } catch { servicesTxt = ''; }
 

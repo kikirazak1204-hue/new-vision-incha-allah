@@ -54,6 +54,10 @@ Commande.belongsTo(Fournisseur, { foreignKey: 'fournisseurId', as: 'fournisseurC
 Fournisseur.hasMany(Reservation, { foreignKey: 'fournisseurId', as: 'missionsPrestataire' });
 Reservation.belongsTo(Fournisseur, { foreignKey: 'fournisseurId', as: 'prestataire' });
 
+// Factures liées au fournisseur (correction de l'erreur 500 EagerLoadingError)
+Fournisseur.hasMany(Facture, { foreignKey: 'fournisseurId', as: 'facturesFournisseur', constraints: false });
+Facture.belongsTo(Fournisseur, { foreignKey: 'fournisseurId', as: 'fournisseurFacture', constraints: false });
+
 // Commande & Produits
 User.hasMany(Commande, { foreignKey: 'clientId', as: 'commandesClient' });
 Commande.belongsTo(User, { foreignKey: 'clientId', as: 'clientCommande' });
