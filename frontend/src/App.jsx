@@ -30,7 +30,6 @@ import { PanierProvider, usePanier } from './context/PanierContext';
 import { NavigationProvider } from './context/NavigationContext';
 
 // Composants de protection & utilitaires globaux
-import ProtectedRoute from './components/ProtectedRoute';
 import GlobalLocationBar from './components/GlobalLocationBar';
 import AutoTranslator from './components/AutoTranslator';
 import NotificationsInit from './components/NotificationsInit';
@@ -63,7 +62,7 @@ import Register from './pages/Register';
 import RegisterUtilisateur from './pages/RegisterUtilisateur';
 import RegisterPrestataire from './pages/RegisterPrestataire';
 
-// Dashboards & Espaces Sécurisés
+// Dashboards & Espaces
 import DashboardClient from './pages/DashboardClient';
 import DashboardFournisseur from './pages/DashboardFournisseur';
 import DashboardAdmin from './pages/AdminDashboard';
@@ -76,7 +75,11 @@ const API_BASE_URL = (
   'https://newvision-backend.onrender.com'
 ).replace(/\/+$/, '');
 
+// Mode dev : passe à false avant la mise en production finale
+const DEV_OPEN_DASHBOARDS = true;
+
 function hasAdminPrivileges(user) {
+  if (DEV_OPEN_DASHBOARDS) return true;
   if (!user) return false;
   if (String(user.role || '').toLowerCase() === 'admin') return true;
   return Boolean(user.roleAdmin || user.habilitationAdmin);
@@ -152,7 +155,13 @@ function performLogout(auth, navigate) {
   navigate('/login', { replace: true });
 }
 
+function DevAccess({ children }) {
+  return children;
+}
+
 function AdminRouteGuard({ children }) {
+  if (DEV_OPEN_DASHBOARDS) return children;
+
   const { currentUser, isAuthenticated, isAdmin } = useSessionState();
   const auth = useAuth() || {};
 
@@ -175,11 +184,64 @@ function AdminRouteGuard({ children }) {
     return <Navigate to={resolveDashboardPath(currentUser)} replace />;
   }
 
-  return (
-    <ProtectedRoute role="admin" isAdmin={true}>
-      {children}
-    </ProtectedRoute>
-  );
+  return children;
+}
+
+/**
+ * Empêche toute redirection de /panier vers /reservation :
+ * si l'utilisateur vient de /panier (ou porte un flag checkoutFromCart),
+ * on redirige directement vers /paiement.
+ */
+function ReservationRouteGuard() {
+  const location = useLocation();
+  const fromCart =
+    location.state?.from === '/panier' ||
+    location.state?.source === 'panier' ||
+    sessionStorage.getItem('checkoutFromCart') === '1';
+
+  useEffect(() => {
+    if (fromCart) {
+      localStorage.removeItem('reservationPayload');
+      sessionStorage.removeItem('checkoutFromCart');
+    }
+  }, [fromCart]);
+
+  if (fromCart) {
+    return <Navigate to="/paiement" replace state={location.state} />;
+  }
+
+  return <ReservationPage />;
+}
+
+function CartToPaymentBridge() {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    sessionStorage.setItem('checkoutFromCart', '1');
+    const originalPush = window.history.pushState.bind(window.history);
+    const originalReplace = window.history.replaceState.bind(window.history);
+
+    const intercept = (fn) => (state, unused, url) => {
+      if (typeof url === 'string' && url.startsWith('/reservation')) {
+        localStorage.removeItem('reservationPayload');
+        sessionStorage.removeItem('checkoutFromCart');
+        navigate('/paiement', { replace: true });
+        return;
+      }
+      return fn(state, unused, url);
+    };
+
+    window.history.pushState = intercept(originalPush);
+    window.history.replaceState = intercept(originalReplace);
+
+    return () => {
+      window.history.pushState = originalPush;
+      window.history.replaceState = originalReplace;
+    };
+  }, [navigate, location.pathname]);
+
+  return <PanierPage />;
 }
 
 function PartnerMessageRedirect() {
@@ -207,27 +269,12 @@ function NavbarGeoPill({ compact = false }) {
 }
 
 function BadgeGeneratorRoute() {
-  const { currentUser, token, isAuthenticated } = useSessionState();
-  const auth = useAuth() || {};
+  const { currentUser, token } = useSessionState();
   const [enrichedUser, setEnrichedUser] = useState(null);
 
   useEffect(() => {
     let active = true;
     if (!currentUser?.id || !token) {
-      setEnrichedUser(null);
-      return;
-    }
-
-    const roleStr = String(
-      currentUser.role || currentUser.type || ''
-    ).toLowerCase();
-    const shouldFetchFournisseur =
-      roleStr.includes('fournisseur') ||
-      roleStr.includes('prestataire') ||
-      roleStr.includes('partenaire') ||
-      Boolean(currentUser.fournisseurId);
-
-    if (!shouldFetchFournisseur) {
       setEnrichedUser(null);
       return;
     }
@@ -274,18 +321,6 @@ function BadgeGeneratorRoute() {
       active = false;
     };
   }, [currentUser, token]);
-
-  if (auth.loading) {
-    return (
-      <div className="flex min-h-[40vh] items-center justify-center text-sm font-bold text-[#061A3A]">
-        Chargement de votre badge...
-      </div>
-    );
-  }
-
-  if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
-  }
 
   const baseUser = enrichedUser || currentUser;
   const normalizedUser = baseUser
@@ -337,7 +372,7 @@ function PremiumNavbar() {
     ? currentUser.nom.split(' ')[0]
     : currentUser?.prenom
       ? currentUser.prenom
-      : 'Mon Espace';
+      : 'Dev Espace';
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#061A3A]/95 text-white shadow-lg shadow-[#061A3A]/15 backdrop-blur-md">
@@ -355,7 +390,7 @@ function PremiumNavbar() {
               KANARI <span className="text-[#F2B632]">SERVICE</span>
             </span>
             <span className="hidden text-[11px] font-medium text-amber-100/80 sm:block">
-              Niamey • Services &amp; Boutique
+              Niamey • Dev Mode
             </span>
           </div>
         </Link>
@@ -373,21 +408,15 @@ function PremiumNavbar() {
           <NavLink to="/produits" className={navLinkClass}>
             <ShoppingBag size={16} /> Boutique
           </NavLink>
-          {isAuthenticated && (
-            <NavLink to="/mon-badge" className={navLinkClass}>
-              <IdCard size={16} /> Badge
-            </NavLink>
-          )}
-          {isAdmin && (
-            <>
-              <NavLink to="/admin/badges" className={navLinkClass}>
-                <ShieldCheck size={16} /> Badges Admin
-              </NavLink>
-              <NavLink to="/admin/partenaires" className={navLinkClass}>
-                <MapPin size={16} /> Partenaires
-              </NavLink>
-            </>
-          )}
+          <NavLink to="/mon-badge" className={navLinkClass}>
+            <IdCard size={16} /> Badge
+          </NavLink>
+          <NavLink to="/admin/badges" className={navLinkClass}>
+            <ShieldCheck size={16} /> Badges Admin
+          </NavLink>
+          <NavLink to="/admin/partenaires" className={navLinkClass}>
+            <MapPin size={16} /> Partenaires
+          </NavLink>
           <NavLink to="/a-propos" className={navLinkClass}>
             À propos
           </NavLink>
@@ -412,30 +441,28 @@ function PremiumNavbar() {
             )}
           </Link>
 
-          {isAuthenticated ? (
-            <div className="hidden items-center gap-2 sm:flex">
-              <Link
-                to={dashboardPath}
-                className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#123D72] px-3.5 text-xs font-extrabold text-white ring-1 ring-white/15 transition hover:bg-[#194f91] sm:text-sm"
-              >
-                {isAdmin ? (
-                  <ShieldCheck size={16} className="text-[#F2B632]" />
-                ) : (
-                  <User size={16} className="text-[#F2B632]" />
-                )}
-                <span>{isAdmin ? `Admin • ${displayName}` : displayName}</span>
-              </Link>
+          <Link
+            to={dashboardPath}
+            className="hidden h-10 items-center gap-2 rounded-xl bg-[#123D72] px-3.5 text-xs font-extrabold text-white ring-1 ring-white/15 transition hover:bg-[#194f91] sm:inline-flex sm:text-sm"
+          >
+            {isAdmin ? (
+              <ShieldCheck size={16} className="text-[#F2B632]" />
+            ) : (
+              <User size={16} className="text-[#F2B632]" />
+            )}
+            <span>{displayName}</span>
+          </Link>
 
-              <button
-                type="button"
-                onClick={handleLogout}
-                title="Se déconnecter"
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 text-xs font-bold text-slate-200 transition hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-rose-200"
-              >
-                <LogOut size={15} />
-                <span className="hidden xl:inline">Déconnexion</span>
-              </button>
-            </div>
+          {isAuthenticated ? (
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Se déconnecter"
+              className="hidden h-10 items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 text-xs font-bold text-slate-200 transition hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-rose-200 sm:inline-flex"
+            >
+              <LogOut size={15} />
+              <span className="hidden xl:inline">Déconnexion</span>
+            </button>
           ) : (
             <Link
               to="/login"
@@ -469,94 +496,62 @@ function PremiumNavbar() {
               <NavbarGeoPill compact />
             </div>
 
-            <NavLink
-              to="/"
-              end
-              className={navLinkClass}
-              onClick={() => setMobileMenuOpen(false)}
-            >
+            <NavLink to="/" end className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
               <Home size={17} /> Accueil
             </NavLink>
-            <NavLink
-              to="/selection"
-              className={navLinkClass}
-              onClick={() => setMobileMenuOpen(false)}
-            >
+            <NavLink to="/selection" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
               <Briefcase size={17} /> Services
             </NavLink>
-            <NavLink
-              to="/produits"
-              className={navLinkClass}
-              onClick={() => setMobileMenuOpen(false)}
-            >
+            <NavLink to="/produits" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
               <ShoppingBag size={17} /> Boutique
             </NavLink>
-            {isAuthenticated && (
-              <NavLink
-                to="/mon-badge"
-                className={navLinkClass}
-                onClick={() => setMobileMenuOpen(false)}
-              >
-                <IdCard size={17} /> Mon Badge
-              </NavLink>
-            )}
-            {isAdmin && (
-              <>
-                <NavLink
-                  to="/admin/badges"
-                  className={navLinkClass}
-                  onClick={() => setMobileMenuOpen(false)}
-                >
-                  <ShieldCheck size={17} /> Badges Admin
-                </NavLink>
-                <NavLink
-                  to="/admin/partenaires"
-                  className={navLinkClass}
-                  onClick={() => setMobileMenuOpen(false)}
-                >
-                  <MapPin size={17} /> Partenaires &amp; Carte
-                </NavLink>
-              </>
-            )}
-            <NavLink
-              to="/a-propos"
-              className={navLinkClass}
-              onClick={() => setMobileMenuOpen(false)}
-            >
+            <NavLink to="/mon-badge" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
+              <IdCard size={17} /> Mon Badge
+            </NavLink>
+            <NavLink to="/admin/badges" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
+              <ShieldCheck size={17} /> Badges Admin
+            </NavLink>
+            <NavLink to="/admin/partenaires" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
+              <MapPin size={17} /> Partenaires &amp; Carte
+            </NavLink>
+            <NavLink to="/a-propos" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
               À propos
             </NavLink>
 
             <div className="my-2 flex flex-col gap-2 border-t border-white/10 pt-3">
-              {isAuthenticated ? (
-                <>
-                  <Link
-                    to={dashboardPath}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#123D72] px-4 py-2.5 text-sm font-extrabold text-white ring-1 ring-white/15"
-                  >
-                    <User size={17} className="text-[#F2B632]" />
-                    {isAdmin
-                      ? `Espace Admin • ${displayName}`
-                      : `Mon Espace • ${displayName}`}
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-400/30 bg-rose-500/15 px-4 py-2.5 text-sm font-bold text-rose-200 transition hover:bg-rose-500/25"
-                  >
-                    <LogOut size={17} />
-                    Se déconnecter
-                  </button>
-                </>
-              ) : (
-                <Link
-                  to="/login"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#F2B632] px-4 py-2.5 text-sm font-black text-[#061A3A]"
+              <Link
+                to="/dashboard-client"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#123D72] px-4 py-2.5 text-sm font-extrabold text-white ring-1 ring-white/15"
+              >
+                <User size={17} className="text-[#F2B632]" />
+                Dashboard Client
+              </Link>
+              <Link
+                to="/dashboard-fournisseur"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#123D72] px-4 py-2.5 text-sm font-extrabold text-white ring-1 ring-white/15"
+              >
+                <User size={17} className="text-[#F2B632]" />
+                Dashboard Fournisseur
+              </Link>
+              <Link
+                to="/admin"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#F2B632] px-4 py-2.5 text-sm font-black text-[#061A3A]"
+              >
+                <ShieldCheck size={17} />
+                Dashboard Admin
+              </Link>
+              {isAuthenticated && (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-400/30 bg-rose-500/15 px-4 py-2.5 text-sm font-bold text-rose-200 transition hover:bg-rose-500/25"
                 >
-                  <LogIn size={17} />
-                  Se connecter
-                </Link>
+                  <LogOut size={17} />
+                  Se déconnecter
+                </button>
               )}
             </div>
 
@@ -571,7 +566,7 @@ function PremiumNavbar() {
 }
 
 function MobileBottomNav() {
-  const { isAuthenticated, dashboardPath } = useSessionState();
+  const { dashboardPath } = useSessionState();
   const { panier } = usePanier() || {};
 
   const nbArticles = Array.isArray(panier)
@@ -608,12 +603,9 @@ function MobileBottomNav() {
           </div>
           <span>Boutique</span>
         </NavLink>
-        <NavLink
-          to={isAuthenticated ? dashboardPath : '/login'}
-          className={itemClass}
-        >
+        <NavLink to={dashboardPath} className={itemClass}>
           <User size={18} />
-          <span>{isAuthenticated ? 'Espace' : 'Compte'}</span>
+          <span>Espace</span>
         </NavLink>
       </div>
     </nav>
@@ -637,85 +629,53 @@ export default function App() {
                 <Route path="/selection" element={<ServiceSelectionPage />} />
                 <Route path="/service/:id" element={<ServiceDetailPage />} />
                 <Route path="/produits" element={<VoirProduits />} />
-                <Route
-                  path="/produits/:fournisseurId"
-                  element={<ProduitsParFournisseur />}
-                />
-                <Route
-                  path="/produits/service/:serviceId"
-                  element={<ProduitsParService />}
-                />
-                <Route
-                  path="/fournisseur-profil/:id?"
-                  element={<FournisseurProfilePage />}
-                />
+                <Route path="/produits/:fournisseurId" element={<ProduitsParFournisseur />} />
+                <Route path="/produits/service/:serviceId" element={<ProduitsParService />} />
+                <Route path="/fournisseur-profil/:id?" element={<FournisseurProfilePage />} />
 
-                <Route
-                  path="/message-partenaire/:id?"
-                  element={<PartnerMessageRedirect />}
-                />
-                <Route
-                  path="/messages/:id?"
-                  element={<PartnerMessageRedirect />}
-                />
+                <Route path="/message-partenaire/:id?" element={<PartnerMessageRedirect />} />
+                <Route path="/messages/:id?" element={<PartnerMessageRedirect />} />
 
-                <Route path="/panier" element={<PanierPage />} />
-                <Route path="/reservation" element={<ReservationPage />} />
+                <Route path="/panier" element={<CartToPaymentBridge />} />
+                <Route path="/reservation" element={<ReservationRouteGuard />} />
                 <Route path="/paiement" element={<PaiementPage />} />
-                <Route
-                  path="/suivi-commande/:missionId"
-                  element={<OrderTracking />}
-                />
+                <Route path="/suivi-commande/:missionId" element={<OrderTracking />} />
 
                 <Route path="/mon-badge" element={<BadgeGeneratorRoute />} />
                 <Route path="/badge/:kanariId" element={<BadgeVerifyPage />} />
 
                 <Route path="/login" element={<Login />} />
                 <Route path="/register" element={<Register />} />
-                <Route
-                  path="/register-utilisateur"
-                  element={<RegisterUtilisateur />}
-                />
-                <Route
-                  path="/register-prestataire"
-                  element={<RegisterPrestataire />}
-                />
+                <Route path="/register-utilisateur" element={<RegisterUtilisateur />} />
+                <Route path="/register-prestataire" element={<RegisterPrestataire />} />
 
                 <Route
                   path="/dashboard-client"
                   element={
-                    <ProtectedRoute role={['client', 'utilisateur']}>
+                    <DevAccess>
                       <DashboardClient />
-                    </ProtectedRoute>
+                    </DevAccess>
                   }
                 />
                 <Route
                   path="/historique-paiements"
                   element={
-                    <ProtectedRoute role={['client', 'utilisateur']}>
+                    <DevAccess>
                       <HistoriquePaiements />
-                    </ProtectedRoute>
+                    </DevAccess>
                   }
                 />
-                <Route
-                  path="/dashboard/client"
-                  element={<Navigate to="/dashboard-client" replace />}
-                />
+                <Route path="/dashboard/client" element={<Navigate to="/dashboard-client" replace />} />
 
                 <Route
                   path="/dashboard-fournisseur"
                   element={
-                    <ProtectedRoute role={['fournisseur', 'prestataire']}>
+                    <DevAccess>
                       <DashboardFournisseur />
-                    </ProtectedRoute>
+                    </DevAccess>
                   }
                 />
-                <Route
-                  path="/dashboard/fournisseur"
-                  element={
-                    <Navigate to="/dashboard-fournisseur" replace />
-                  }
-                />
+                <Route path="/dashboard/fournisseur" element={<Navigate to="/dashboard-fournisseur" replace />} />
 
                 <Route
                   path="/admin"
