@@ -141,19 +141,17 @@ export default function PanierPage() {
     viderPanier,
   } = usePanier();
 
-  const [devise, setDevise] = useState('FCFA');
+  const safePanier = Array.isArray(panier) ? panier : [];
 
-  // Livraison & coordonnées
+  const [devise, setDevise] = useState('FCFA');
   const [modeLivraison, setModeLivraison] = useState('kanari');
   const [adresse, setAdresse] = useState('');
   const [telephone, setTelephone] = useState('');
 
-  // Détails optionnels pour services
   const [dateSouhaitee, setDateSouhaitee] = useState('');
   const [creneauHoraire, setCreneauHoraire] = useState('matin');
   const [detailsBesoin, setDetailsBesoin] = useState('');
 
-  // Vocal autonome (peut à lui seul valider l'envoi)
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [audioBlob, setAudioBlob] = useState(null);
@@ -166,7 +164,7 @@ export default function PanierPage() {
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState('');
   const [brokenImages, setBrokenImages] = useState({});
-  const [derniereCommande, setDerniereCommande] = useState(null);
+  const [commandeEnAttentePaiement, setCommandeEnAttentePaiement] = useState(null);
 
   useEffect(() => {
     return () => {
@@ -175,17 +173,8 @@ export default function PanierPage() {
     };
   }, [audioUrl]);
 
-  const tauxConversion = {
-    FCFA: 1,
-    EUR: 1 / 655.95,
-    USD: 1 / 600,
-  };
-
-  const symbolesDevise = {
-    FCFA: 'FCFA',
-    EUR: '€',
-    USD: '$',
-  };
+  const tauxConversion = { FCFA: 1, EUR: 1 / 655.95, USD: 1 / 600 };
+  const symbolesDevise = { FCFA: 'FCFA', EUR: '€', USD: '$' };
 
   const formatPrix = (prixEnFCFA) => {
     const montant = (Number(prixEnFCFA) || 0) * tauxConversion[devise];
@@ -203,53 +192,38 @@ export default function PanierPage() {
   const { produitsPanier, servicesPanier } = useMemo(() => {
     const produits = [];
     const services = [];
-    panier.forEach((item, idx) => {
+    safePanier.forEach((item, idx) => {
       if (isServiceItem(item)) services.push({ item, idx });
       else produits.push({ item, idx });
     });
     return { produitsPanier: produits, servicesPanier: services };
-  }, [panier]);
+  }, [safePanier]);
 
   const hasProduits = produitsPanier.length > 0;
   const hasServices = servicesPanier.length > 0;
-  const totalUnites = panier.reduce((acc, item) => acc + getItemQty(item), 0);
+  const totalUnites = safePanier.reduce((acc, item) => acc + getItemQty(item), 0);
   const hasVocal = Boolean(audioBlob && audioBase64);
 
   const livraisonActive = useMemo(
-    () =>
-      MODES_LIVRAISON.find((m) => m.id === modeLivraison) || MODES_LIVRAISON[0],
+    () => MODES_LIVRAISON.find((m) => m.id === modeLivraison) || MODES_LIVRAISON[0],
     [modeLivraison]
   );
 
   const fraisLivraisonLabel =
-    livraisonActive.statutFrais === 'a_definir'
-      ? 'À définir'
-      : formatPrix(0);
+    livraisonActive.statutFrais === 'a_definir' ? 'À définir' : formatPrix(0);
 
   const startRecording = async () => {
     setErreur('');
-    if (
-      !navigator.mediaDevices?.getUserMedia ||
-      typeof MediaRecorder === 'undefined'
-    ) {
-      setErreur(
-        'Micro indisponible sur ce navigateur. Saisissez votre numéro ci-dessous.'
-      );
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setErreur('Micro indisponible sur ce navigateur. Saisissez votre numéro ci-dessous.');
       return;
     }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const preferredTypes = [
-        'audio/webm;codecs=opus',
-        'audio/webm',
-        'audio/mp4',
-      ];
-      const mimeType =
-        preferredTypes.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+      const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+      const mimeType = preferredTypes.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
 
       audioChunksRef.current = [];
       mediaRecorderRef.current = recorder;
@@ -262,9 +236,7 @@ export default function PanierPage() {
         stream.getTracks().forEach((track) => track.stop());
         if (timerRef.current) clearInterval(timerRef.current);
 
-        const blob = new Blob(audioChunksRef.current, {
-          type: recorder.mimeType || 'audio/webm',
-        });
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
         if (audioUrl) URL.revokeObjectURL(audioUrl);
 
         setAudioBlob(blob);
@@ -281,19 +253,14 @@ export default function PanierPage() {
       recorder.start();
       setRecordingSeconds(0);
       setIsRecording(true);
-      timerRef.current = setInterval(() => {
-        setRecordingSeconds((s) => s + 1);
-      }, 1000);
+      timerRef.current = setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
     } catch {
       setErreur('Autorisez le microphone pour envoyer votre commande par vocal.');
     }
   };
 
   const stopRecording = () => {
-    if (
-      mediaRecorderRef.current &&
-      mediaRecorderRef.current.state !== 'inactive'
-    ) {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
     }
   };
@@ -307,46 +274,34 @@ export default function PanierPage() {
   };
 
   const handleContinuer = async () => {
-    if (!panier.length || envoi) return;
+    if (!safePanier.length || envoi) return;
     setErreur('');
 
     const digitsTel = telephone.replace(/\D/g, '');
-
-    // Le vocal peut à lui seul valider et envoyer la commande
     if (!hasVocal && digitsTel.length < 8) {
-      setErreur(
-        'Enregistrez un message vocal (quartier + numéro) ou saisissez votre téléphone.'
-      );
+      setErreur('Enregistrez un message vocal (quartier + numéro) ou saisissez votre téléphone.');
       return;
     }
 
     if (livraisonActive.requiresAdresse && !adresse.trim() && !hasVocal) {
-      setErreur(
-        'Indiquez votre quartier / repère ou enregistrez un message vocal.'
-      );
+      setErreur('Indiquez votre quartier / repère ou enregistrez un message vocal.');
       return;
     }
 
     setEnvoi(true);
     try {
-      const itemsToSend = (hasProduits ? produitsPanier : servicesPanier).map(
-        ({ item, idx }) => ({
-          produitId:
-            item.produitId ||
-            item.id ||
-            item._id ||
-            getItemIdentifier(item, idx),
-          quantite: getItemQty(item),
-        })
-      );
+      const itemsToSend = (hasProduits ? produitsPanier : servicesPanier).map(({ item, idx }) => ({
+        produitId: item.produitId || item.id || item._id || getItemIdentifier(item, idx),
+        quantite: getItemQty(item),
+      }));
 
       const r = await creerCommande({
         produits: itemsToSend,
         modeLivraison: livraisonActive.id,
         statutFraisLivraison: livraisonActive.statutFrais,
         fraisLivraison: 0,
-        adresseLivraison:
-          adresse.trim() || (hasVocal ? 'Voir message vocal' : null),
+        adresseLivraison: adresse.trim() || (hasVocal ? 'Voir message vocal' : null),
+        telephoneContact: telephone.trim() || (hasVocal ? 'VOCAL' : ''),
         telephoneLivraison: telephone.trim() || (hasVocal ? 'VOCAL' : ''),
         messageVocal: hasVocal ? audioBase64 : null,
         dateSouhaitee: dateSouhaitee || null,
@@ -354,23 +309,24 @@ export default function PanierPage() {
         detailsBesoin: detailsBesoin.trim() || null,
       });
 
+      const montantTotal = Number(r?.montant_total ?? r?.montantTotal ?? totalPanier) || 0;
       const payload = {
         commandeId: r.commandeId,
-        codeConfirmation: r.codeConfirmation,
+        montantTotal,
         modeLivraison: r.modeLivraison || livraisonActive.id,
-        statutFraisLivraison:
-          r.statutFraisLivraison || livraisonActive.statutFrais,
+        statutFraisLivraison: r.statutFraisLivraison || livraisonActive.statutFrais,
+        statutPaiement: 'en_attente',
         hasVocal,
         messageVocal: hasVocal ? audioBase64 : null,
       };
 
-      setDerniereCommande(payload);
-      viderPanier();
-
-      // Preuve de paiement toujours sur /paiement (jamais de redirection vers /reservation)
+      setCommandeEnAttentePaiement(payload);
       navigate('/paiement', { state: payload });
+      setTimeout(() => {
+        if (typeof viderPanier === 'function') viderPanier();
+      }, 150);
     } catch (e) {
-      setErreur(e.message || 'Impossible de valider la commande.');
+      setErreur(e?.message || 'Impossible de valider la commande.');
     } finally {
       setEnvoi(false);
     }
@@ -393,9 +349,7 @@ export default function PanierPage() {
             <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-[#d8b86a]">
               Kanari Service
             </p>
-            <h1 className="text-lg font-black tracking-wide sm:text-xl">
-              MON PANIER
-            </h1>
+            <h1 className="text-lg font-black tracking-wide sm:text-xl">MON PANIER</h1>
           </div>
 
           <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
@@ -405,9 +359,7 @@ export default function PanierPage() {
                 type="button"
                 onClick={() => setDevise(m)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                  devise === m
-                    ? 'bg-[#d8b86a] text-[#071a33]'
-                    : 'text-slate-300 hover:bg-white/10'
+                  devise === m ? 'bg-[#d8b86a] text-[#071a33]' : 'text-slate-300 hover:bg-white/10'
                 }`}
               >
                 {m}
@@ -418,51 +370,45 @@ export default function PanierPage() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-7 sm:px-6 sm:py-10">
-        {derniereCommande?.codeConfirmation && (
-          <div className="mb-6 rounded-2xl border border-[#d8b86a] bg-[#fffaf0] p-4 text-sm text-[#10233f] shadow-sm">
-            <p className="font-black">
-              Commande #{derniereCommande.commandeId} enregistrée — Code :{' '}
-              <span className="rounded bg-[#10233f] px-2.5 py-1 font-mono tracking-widest text-[#d8b86a]">
-                {derniereCommande.codeConfirmation}
-              </span>
+        {commandeEnAttentePaiement?.commandeId && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#d8b86a] bg-[#fffaf0] p-4 text-sm text-[#10233f] shadow-sm">
+            <p className="font-bold">
+              Commande #{commandeEnAttentePaiement.commandeId} créée — paiement en attente. Le code de remise à 6 chiffres sera débloqué après validation du paiement.
             </p>
+            <button
+              type="button"
+              onClick={() => navigate('/paiement', { state: commandeEnAttentePaiement })}
+              className="rounded-xl bg-[#102b4d] px-4 py-2 text-xs font-black text-[#d8b86a]"
+            >
+              Aller au paiement →
+            </button>
           </div>
         )}
 
         <div className="mb-7 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#a4853e]">
-              Commande rapide
-            </p>
-            <h2 className="mt-1 text-2xl font-black text-[#10233f] sm:text-3xl">
-              Votre panier Kanari
-            </h2>
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#a4853e]">Commande rapide</p>
+            <h2 className="mt-1 text-2xl font-black text-[#10233f] sm:text-3xl">Votre panier Kanari</h2>
             <p className="mt-1 text-sm text-slate-500">
               Choisissez la livraison ou envoyez directement par message vocal.
             </p>
           </div>
 
-          {panier.length > 0 && (
+          {safePanier.length > 0 && (
             <div className="inline-flex w-fit items-center gap-2 rounded-full border border-[#d8b86a]/50 bg-[#fffaf0] px-4 py-2 text-xs font-bold text-[#8a6c2c]">
               {hasProduits && <span>{produitsPanier.length} produit(s)</span>}
               {hasProduits && hasServices && <span>•</span>}
               {hasServices && <span>{servicesPanier.length} service(s)</span>}
               <span>•</span>
-              <span>
-                {totalUnites} unité{totalUnites > 1 ? 's' : ''}
-              </span>
+              <span>{totalUnites} unité{totalUnites > 1 ? 's' : ''}</span>
             </div>
           )}
         </div>
 
-        {panier.length === 0 ? (
+        {safePanier.length === 0 ? (
           <div className="mx-auto max-w-xl rounded-3xl border border-slate-200 bg-white px-6 py-16 text-center shadow-sm">
-            <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-3xl bg-[#edf2f8] text-4xl">
-              🛍️
-            </div>
-            <h3 className="text-xl font-black text-[#10233f]">
-              Votre panier est vide
-            </h3>
+            <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-3xl bg-[#edf2f8] text-4xl">🛍️</div>
+            <h3 className="text-xl font-black text-[#10233f]">Votre panier est vide</h3>
             <p className="mx-auto mt-2 max-w-sm text-sm text-slate-500">
               Ajoutez un produit ou un service pour lancer votre commande.
             </p>
@@ -476,7 +422,6 @@ export default function PanierPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 items-start gap-7 lg:grid-cols-3">
-            {/* Liste des articles — images mises en avant */}
             <section className="space-y-5 lg:col-span-2">
               {hasProduits && (
                 <div className="space-y-3.5">
@@ -484,9 +429,7 @@ export default function PanierPage() {
                     <span className="text-xs font-black uppercase tracking-wider text-[#10233f]">
                       Articles ({produitsPanier.length})
                     </span>
-                    <span className="rounded-full bg-[#102b4d]/10 px-3 py-1 text-[11px] font-bold text-[#102b4d]">
-                      Produit
-                    </span>
+                    <span className="rounded-full bg-[#102b4d]/10 px-3 py-1 text-[11px] font-bold text-[#102b4d]">Produit</span>
                   </div>
 
                   {produitsPanier.map(({ item, idx }) => {
@@ -496,8 +439,7 @@ export default function PanierPage() {
                     const lineTotal = unitPrice * qty;
                     const fullImageUrl = getItemImage(item);
                     const imageKey = `prod-${String(itemId)}-${idx}`;
-                    const showImage =
-                      Boolean(fullImageUrl) && !brokenImages[imageKey];
+                    const showImage = Boolean(fullImageUrl) && !brokenImages[imageKey];
 
                     return (
                       <article
@@ -512,12 +454,7 @@ export default function PanierPage() {
                                   src={fullImageUrl}
                                   alt={item.nom || item.name || 'Produit'}
                                   className="h-full w-full object-cover"
-                                  onError={() =>
-                                    setBrokenImages((prev) => ({
-                                      ...prev,
-                                      [imageKey]: true,
-                                    }))
-                                  }
+                                  onError={() => setBrokenImages((prev) => ({ ...prev, [imageKey]: true }))}
                                 />
                               ) : (
                                 <span className="text-4xl">📦</span>
@@ -529,10 +466,7 @@ export default function PanierPage() {
                                 {item.nom || item.name || 'Produit Kanari'}
                               </h3>
                               <p className="mt-1 text-xs text-slate-500">
-                                Prix unitaire :{' '}
-                                <span className="font-bold text-[#a4853e]">
-                                  {formatPrix(unitPrice)}
-                                </span>
+                                Prix unitaire : <span className="font-bold text-[#a4853e]">{formatPrix(unitPrice)}</span>
                               </p>
                             </div>
                           </div>
@@ -542,22 +476,16 @@ export default function PanierPage() {
                               <button
                                 type="button"
                                 aria-label="Diminuer"
-                                onClick={() =>
-                                  modifierQuantite(itemId, Math.max(1, qty - 1))
-                                }
+                                onClick={() => modifierQuantite(itemId, Math.max(1, qty - 1))}
                                 className="flex h-9 w-9 items-center justify-center rounded-lg font-bold text-[#10233f] hover:bg-slate-200/70"
                               >
                                 −
                               </button>
-                              <span className="w-9 text-center text-sm font-black">
-                                {qty}
-                              </span>
+                              <span className="w-9 text-center text-sm font-black">{qty}</span>
                               <button
                                 type="button"
                                 aria-label="Augmenter"
-                                onClick={() =>
-                                  modifierQuantite(itemId, qty + 1)
-                                }
+                                onClick={() => modifierQuantite(itemId, qty + 1)}
                                 className="flex h-9 w-9 items-center justify-center rounded-lg font-bold text-[#10233f] hover:bg-slate-200/70"
                               >
                                 +
@@ -565,9 +493,7 @@ export default function PanierPage() {
                             </div>
 
                             <div className="min-w-[105px] text-right">
-                              <p className="text-sm font-black text-[#10233f]">
-                                {formatPrix(lineTotal)}
-                              </p>
+                              <p className="text-sm font-black text-[#10233f]">{formatPrix(lineTotal)}</p>
                               <button
                                 type="button"
                                 onClick={() => retirerDuPanier(itemId)}
@@ -600,8 +526,7 @@ export default function PanierPage() {
                     const unitPrice = getItemUnitPrice(item);
                     const fullImageUrl = getItemImage(item);
                     const imageKey = `srv-${String(itemId)}-${idx}`;
-                    const showImage =
-                      Boolean(fullImageUrl) && !brokenImages[imageKey];
+                    const showImage = Boolean(fullImageUrl) && !brokenImages[imageKey];
 
                     return (
                       <article
@@ -615,12 +540,7 @@ export default function PanierPage() {
                                 src={fullImageUrl}
                                 alt={item.nom || item.titre || 'Service'}
                                 className="h-full w-full object-cover"
-                                onError={() =>
-                                  setBrokenImages((prev) => ({
-                                    ...prev,
-                                    [imageKey]: true,
-                                  }))
-                                }
+                                onError={() => setBrokenImages((prev) => ({ ...prev, [imageKey]: true }))}
                               />
                             ) : (
                               <span className="text-3xl">🛠️</span>
@@ -631,9 +551,7 @@ export default function PanierPage() {
                               {item.nom || item.titre || 'Service Kanari'}
                             </h3>
                             <p className="mt-1 text-xs text-slate-500">
-                              {unitPrice > 0
-                                ? `Estimation : ${formatPrix(unitPrice)}`
-                                : 'Intervention sur place'}
+                              {unitPrice > 0 ? `Estimation : ${formatPrix(unitPrice)}` : 'Intervention sur place'}
                             </p>
                           </div>
                         </div>
@@ -661,23 +579,17 @@ export default function PanierPage() {
               </div>
             </section>
 
-            {/* Colonne validation : Vocal + Livraison + Envoi */}
             <aside className="lg:sticky lg:top-24">
               <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
                 <div className="bg-[#102b4d] px-6 py-5 text-white">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-[#d8b86a]">
-                    Validation express
-                  </p>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-[#d8b86a]">Validation express</p>
                   <h3 className="mt-1 text-lg font-black">Récapitulatif</h3>
                 </div>
 
                 <div className="space-y-5 p-5 sm:p-6">
-                  {/* Vocal autonome */}
                   <div className="rounded-2xl border border-[#d8b86a] bg-[#fffaf0] p-4">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-black uppercase tracking-wider text-[#8a6c2c]">
-                        🎤 Vocal autonome
-                      </span>
+                      <span className="text-xs font-black uppercase tracking-wider text-[#8a6c2c]">🎤 Vocal autonome</span>
                       {hasVocal && (
                         <span className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-black text-white">
                           Prêt à envoyer
@@ -685,8 +597,7 @@ export default function PanierPage() {
                       )}
                     </div>
                     <p className="mt-1 text-xs leading-5 text-slate-600">
-                      Dites votre quartier et votre numéro : le vocal suffit pour
-                      valider l&apos;envoi sans écrire.
+                      Dites votre quartier et votre numéro : le vocal suffit pour valider l&apos;envoi sans écrire.
                     </p>
 
                     <div className="mt-3 space-y-2">
@@ -697,11 +608,7 @@ export default function PanierPage() {
                           className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#071a33] px-4 py-3 text-sm font-black text-[#d8b86a] transition hover:bg-[#102b4d]"
                         >
                           <span>🎤</span>
-                          <span>
-                            {hasVocal
-                              ? 'Refaire le vocal'
-                              : 'Enregistrer un vocal'}
-                          </span>
+                          <span>{hasVocal ? 'Refaire le vocal' : 'Enregistrer un vocal'}</span>
                         </button>
                       ) : (
                         <button
@@ -729,11 +636,8 @@ export default function PanierPage() {
                     </div>
                   </div>
 
-                  {/* Choix de livraison clair pour le client */}
                   <div className="space-y-2.5 border-t border-dashed border-slate-200 pt-5">
-                    <h4 className="text-sm font-extrabold text-[#10233f]">
-                      Mode de livraison
-                    </h4>
+                    <h4 className="text-sm font-extrabold text-[#10233f]">Mode de livraison</h4>
 
                     {MODES_LIVRAISON.map((m) => {
                       const active = modeLivraison === m.id;
@@ -749,16 +653,10 @@ export default function PanierPage() {
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-extrabold text-[#10233f]">
-                              {m.icon} {m.titre}
-                            </span>
-                            <span className="rounded-full bg-[#fffaf0] px-2.5 py-0.5 text-[10px] font-bold text-[#8a6c2c]">
-                              {m.badge}
-                            </span>
+                            <span className="text-xs font-extrabold text-[#10233f]">{m.icon} {m.titre}</span>
+                            <span className="rounded-full bg-[#fffaf0] px-2.5 py-0.5 text-[10px] font-bold text-[#8a6c2c]">{m.badge}</span>
                           </div>
-                          <p className="mt-1 text-[11px] leading-4 text-slate-500">
-                            {m.messageClient}
-                          </p>
+                          <p className="mt-1 text-[11px] leading-4 text-slate-500">{m.messageClient}</p>
                         </button>
                       );
                     })}
@@ -766,8 +664,7 @@ export default function PanierPage() {
                     {livraisonActive.requiresAdresse && (
                       <label className="mt-3 block">
                         <span className="mb-1 block text-xs font-semibold text-slate-600">
-                          Quartier / repère{' '}
-                          {hasVocal ? '(optionnel avec vocal)' : ''}
+                          Quartier / repère {hasVocal ? '(optionnel avec vocal)' : ''}
                         </span>
                         <input
                           value={adresse}
@@ -779,7 +676,6 @@ export default function PanierPage() {
                     )}
                   </div>
 
-                  {/* Téléphone (optionnel si vocal) */}
                   <label className="block">
                     <span className="mb-1 block text-xs font-semibold text-slate-600">
                       Téléphone {hasVocal ? '(optionnel avec vocal)' : ''}
@@ -795,9 +691,7 @@ export default function PanierPage() {
 
                   {hasServices && (
                     <details className="rounded-xl border border-slate-200 bg-[#f8fafc] p-3.5 text-xs">
-                      <summary className="cursor-pointer font-bold text-[#10233f]">
-                        Préciser date / créneau (optionnel)
-                      </summary>
+                      <summary className="cursor-pointer font-bold text-[#10233f]">Préciser date / créneau (optionnel)</summary>
                       <div className="mt-3 space-y-2.5">
                         <input
                           type="date"
@@ -826,23 +720,17 @@ export default function PanierPage() {
                   )}
 
                   {erreur && (
-                    <p className="rounded-xl border border-red-100 bg-red-50 p-3 text-xs font-semibold text-red-600">
-                      {erreur}
-                    </p>
+                    <p className="rounded-xl border border-red-100 bg-red-50 p-3 text-xs font-semibold text-red-600">{erreur}</p>
                   )}
 
                   <div className="space-y-2 border-t border-slate-200 pt-4">
                     <div className="flex items-center justify-between text-xs text-slate-500">
                       <span>Livraison</span>
-                      <span className="font-bold text-[#8a6c2c]">
-                        {fraisLivraisonLabel}
-                      </span>
+                      <span className="font-bold text-[#8a6c2c]">{fraisLivraisonLabel}</span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-[#10233f]">Total</span>
-                      <span className="text-xl font-black text-[#a4853e]">
-                        {formatPrix(totalPanier)}
-                      </span>
+                      <span className="text-xl font-black text-[#a4853e]">{formatPrix(totalPanier)}</span>
                     </div>
                   </div>
 
@@ -852,11 +740,7 @@ export default function PanierPage() {
                     disabled={envoi}
                     className="w-full rounded-xl bg-gradient-to-r from-[#102b4d] to-[#173d66] px-5 py-4 text-sm font-black text-white shadow-lg transition hover:brightness-110 disabled:opacity-60"
                   >
-                    {envoi
-                      ? 'Envoi en cours...'
-                      : hasVocal
-                        ? 'Envoyer avec mon vocal →'
-                        : 'Continuer vers le paiement →'}
+                    {envoi ? 'Envoi en cours...' : hasVocal ? 'Envoyer avec mon vocal →' : 'Continuer vers le paiement →'}
                   </button>
                 </div>
               </section>

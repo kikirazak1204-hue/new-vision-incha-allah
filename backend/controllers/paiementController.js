@@ -453,19 +453,26 @@ const resumePaiement = (p) =>
 
 exports.getClientMissions = async (req, res) => {
     try {
+        if (!req.user?.id) throw new ErreurPaiement(401, 'Non autorisé.');
+
         const reservations = await Reservation.findAll({
             where: { clientId: req.user.id },
             attributes: ['id', 'serviceNom', 'statut', 'modePaiement', 'fournisseurId', 'createdAt'],
             include: [
                 { model: BonIntervention, as: 'bonIntervention', required: false },
-                { model: Paiement, as: 'paiements', required: false, where: { typePaiement: 'MISSION' } },
+                {
+                    model: Paiement,
+                    as: 'paiementsReservation',
+                    required: false,
+                    where: { typePaiement: 'MISSION' },
+                },
             ],
             order: [['createdAt', 'DESC']],
         });
 
         const data = reservations.map((r) => {
             const bon = r.bonIntervention;
-            const paiement = choisirPaiement(r.paiements);
+            const paiement = choisirPaiement(r.paiementsReservation);
             const direct = MODES_DIRECTS.includes(r.modePaiement);
             const montant = bon
                 ? Number(
@@ -500,12 +507,19 @@ exports.getClientMissions = async (req, res) => {
 
         const cmds = await Commande.findAll({
             where: { clientId: req.user.id },
-            include: [{ model: Paiement, as: 'paiements', required: false, where: { typePaiement: 'COMMANDE' } }],
+            include: [
+                {
+                    model: Paiement,
+                    as: 'paiementsCommande',
+                    required: false,
+                    where: { typePaiement: 'COMMANDE' },
+                },
+            ],
             order: [['createdAt', 'DESC']],
         });
 
         const commandes = cmds.map((c) => {
-            const paiement = choisirPaiement(c.paiements);
+            const paiement = choisirPaiement(c.paiementsCommande);
             const statutCmd = String(c.statut || '').toUpperCase();
             let etat;
             if (paiement?.statut === 'valide') etat = 'paye';
@@ -522,7 +536,7 @@ exports.getClientMissions = async (req, res) => {
                 statutCommande: c.statut,
                 modeLivraison: c.modeLivraison,
                 statutFraisLivraison: c.statutFraisLivraison,
-                codeConfirmation: c.codeConfirmation,
+                codeConfirmation: etat === 'paye' ? c.codeConfirmation : null,
                 date: c.createdAt,
                 paiement: resumePaiement(paiement),
             };
@@ -548,6 +562,7 @@ exports.getClientMissions = async (req, res) => {
 
 exports.getPortefeuilleFournisseur = async (req, res) => {
     try {
+        if (!req.user?.id) throw new ErreurPaiement(401, 'Non autorisé.');
         const profil = await Fournisseur.findOne({ where: { userId: req.user.id }, attributes: ['id'] });
         if (!profil) throw new ErreurPaiement(403, 'Profil prestataire introuvable.');
         const fid = profil.id;

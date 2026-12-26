@@ -33,22 +33,22 @@ const lireUser = () => {
     }
 };
 
-const lireCodeCommande = (commandeId) => {
+const lireCodeCommandeValide = (commandeId) => {
     if (!commandeId) return '';
     try {
-        const map = JSON.parse(localStorage.getItem('kanari_codes_commandes') || '{}');
+        const map = JSON.parse(localStorage.getItem('kanari_codes_commandes_valides') || '{}');
         return map[String(commandeId)] || '';
     } catch {
         return '';
     }
 };
 
-const sauvegarderCodeCommande = (commandeId, code) => {
+const sauvegarderCodeCommandeValide = (commandeId, code) => {
     if (!commandeId || !code) return;
     try {
-        const map = JSON.parse(localStorage.getItem('kanari_codes_commandes') || '{}');
+        const map = JSON.parse(localStorage.getItem('kanari_codes_commandes_valides') || '{}');
         map[String(commandeId)] = String(code);
-        localStorage.setItem('kanari_codes_commandes', JSON.stringify(map));
+        localStorage.setItem('kanari_codes_commandes_valides', JSON.stringify(map));
     } catch {
         // Ignorer si stockage indisponible
     }
@@ -186,9 +186,9 @@ function extraireCible(state, search) {
         complet.reservationId = resId;
     }
 
-    if (st.codeConfirmation) complet.codeConfirmation = String(st.codeConfirmation);
     if (st.modeLivraison) complet.modeLivraison = st.modeLivraison;
     if (st.statutFraisLivraison) complet.statutFraisLivraison = st.statutFraisLivraison;
+    delete complet.codeConfirmation;
 
     return complet;
 }
@@ -226,6 +226,7 @@ export default function PaiementPage() {
     const [etat, setEtat] = useState('chargement');
     const [etatMsg, setEtatMsg] = useState('');
     const [codeConfirmation, setCodeConfirmation] = useState('');
+    const [paiementValide, setPaiementValide] = useState(false);
 
     const [reservation, setReservation] = useState(null);
     const [isProcessing, setIsProcessing] = useState(false);
@@ -251,14 +252,9 @@ export default function PaiementPage() {
             return;
         }
         setReservation(complet);
+        setPaiementValide(false);
+        setCodeConfirmation('');
         localStorage.setItem('reservationPayload', JSON.stringify(complet));
-
-        const cmdId = complet.commandeId;
-        const codeInitial = complet.codeConfirmation || lireCodeCommande(cmdId);
-        if (codeInitial) {
-            setCodeConfirmation(String(codeInitial));
-            sauvegarderCodeCommande(cmdId, codeInitial);
-        }
 
         if (complet.reservationDetails?.nom) setNomPayer(complet.reservationDetails.nom);
         if (complet.reservationDetails?.telephone) setTelephone(complet.reservationDetails.telephone);
@@ -346,6 +342,11 @@ export default function PaiementPage() {
                     setEtat('direct');
                 } else if (code === 'DEJA_REGLE') {
                     setEtat('deja');
+                    setPaiementValide(true);
+                    if (cleanCommandeId) {
+                        const saved = lireCodeCommandeValide(cleanCommandeId);
+                        if (saved) setCodeConfirmation(saved);
+                    }
                 } else if (code === 'EN_ATTENTE') {
                     setEtat('attente');
                 } else {
@@ -356,7 +357,7 @@ export default function PaiementPage() {
         return () => {
             annule = true;
         };
-    }, [reservation, token, cible, cleanDepot, api]);
+    }, [reservation, token, cible, cleanDepot, cleanCommandeId, api]);
 
     const tranches = du?.tranches || du?.echeances || [];
     const trancheActive = tranches.find((t) => t.id === trancheId) || null;
@@ -456,8 +457,15 @@ export default function PaiementPage() {
                 ...(trancheId ? { trancheId } : {}),
             });
             if (data?.success) {
+                setPaiementValide(true);
+                setEtat('deja');
+                const codeRecu = data?.codeConfirmation || data?.data?.codeConfirmation || '';
+                if (codeRecu && cleanCommandeId) {
+                    setCodeConfirmation(String(codeRecu));
+                    sauvegarderCodeCommandeValide(cleanCommandeId, codeRecu);
+                }
                 setSuccessMsg('Paiement effectué avec votre portefeuille.');
-                setTimeout(terminer, 1400);
+                setTimeout(terminer, 2200);
             } else {
                 setErrorMsg(data?.message || 'Le paiement avec le portefeuille a échoué.');
             }
@@ -509,14 +517,16 @@ export default function PaiementPage() {
 
             const { data } = await api.post('/api/paiements/mobile-money', payload);
             if (data?.success) {
+                setEtat('attente');
+                setPaiementValide(false);
                 setSuccessMsg(
                     cleanDepot
                         ? 'Dépôt enregistré ! Il sera ajouté à votre portefeuille après vérification par Kanari.'
                         : estMultiPartenaires
-                            ? `Paiement multi-partenaires envoyé vers le compte Kanari (${numeroDestinataire}). En attente de confirmation.`
-                            : `Paiement envoyé vers ${destinataire.nom} (${numeroDestinataire}). En attente de confirmation.`
+                            ? `Paiement multi-partenaires envoyé vers le compte Kanari (${numeroDestinataire}). Le code de remise sera débloqué après validation.`
+                            : `Paiement envoyé vers ${destinataire.nom} (${numeroDestinataire}). Le code de remise sera débloqué après validation.`
                 );
-                setTimeout(terminer, 1500);
+                setTimeout(terminer, 1800);
             } else {
                 setErrorMsg(data?.message || 'Une erreur est survenue lors de l’envoi du paiement.');
             }
@@ -598,11 +608,11 @@ export default function PaiementPage() {
                     </p>
                 </div>
 
-                {cleanCommandeId && codeConfirmation && (
+                {cleanCommandeId && paiementValide && codeConfirmation && (
                     <div className="mb-6 rounded-2xl border border-amber-400/50 bg-amber-500/10 px-5 py-4 flex flex-wrap items-center justify-between gap-4">
                         <div>
                             <p className="text-[11px] font-black uppercase tracking-wider text-amber-300">
-                                Commande #{cleanCommandeId} — Code de remise à 6 chiffres
+                                Commande #{cleanCommandeId} — Paiement validé • Code de remise à 6 chiffres
                             </p>
                             <p className="text-2xl font-mono font-black tracking-[0.3em] text-yellow-300 mt-1">
                                 {codeConfirmation}
@@ -633,7 +643,8 @@ export default function PaiementPage() {
                             <div className="py-10 text-center space-y-5">
                                 <p className="text-base font-bold text-white">
                                     {etat === 'deja' && 'Ce dossier est déjà réglé avec succès.'}
-                                    {etat === 'attente' && 'Votre paiement est en cours de vérification.'}
+                                    {etat === 'attente' &&
+                                        'Votre paiement est en cours de vérification. Le code de remise à 6 chiffres sera disponible dès validation.'}
                                     {etat === 'direct' && 'Règlement direct avec le prestataire sélectionné.'}
                                     {etat === 'frais_a_definir' &&
                                         (etatMsg ||
@@ -954,23 +965,12 @@ export default function PaiementPage() {
                                 </div>
                             )}
 
-                            <div className="border-t border-slate-800/80 pt-4 space-y-3">
-                                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-2">
-                                    Informations de rendez-vous
-                                </h3>
-                                <div className="flex justify-between text-sm">
-                                    <span className="text-slate-400">Date :</span>
-                                    <span className="font-bold text-white">
-                                        {reservationDetails.date || 'Non définie'}
-                                    </span>
+                            {reservationDetails?.adresse && (
+                                <div className="text-xs text-slate-400 border-t border-slate-800 pt-4">
+                                    <span className="font-bold text-slate-300">Adresse : </span>
+                                    {reservationDetails.adresse}
                                 </div>
-                                <div className="flex justify-between text-sm">
-                                    <span className="text-slate-400">Heure :</span>
-                                    <span className="font-bold text-white">
-                                        {reservationDetails.heure || 'Non définie'}
-                                    </span>
-                                </div>
-                            </div>
+                            )}
                         </div>
                     </div>
                 </div>

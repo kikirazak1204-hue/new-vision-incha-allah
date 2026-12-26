@@ -62,10 +62,7 @@ function calculerSnapshotDepuisSousTotaux(sousTotauxParFournisseur, tauxFallback
             ? extraireTauxCommission(sousTotauxParFournisseur[0].fournisseur, tauxFallback)
             : Number(((montantCommissionSnapshot / sousTotalProduits) * 100).toFixed(2));
 
-    return {
-        tauxCommissionSnapshot: tauxEffectif,
-        montantCommissionSnapshot,
-    };
+    return { tauxCommissionSnapshot: tauxEffectif, montantCommissionSnapshot };
 }
 
 async function recalculerTotalCommande(commandeId, t) {
@@ -114,7 +111,6 @@ async function recalculerTotalCommande(commandeId, t) {
     const frais = Math.round(Number(commande.fraisLivraison || 0));
     const montantTotal = sousTotalProduits + frais;
 
-    // Si la commande n'est pas encore payée/en attente, on met à jour le snapshot avec le taux courant du/des partenaires
     const paiementActif = await Paiement.findOne({
         where: { commandeId, statut: { [Op.in]: ['en_attente', 'valide'] } },
         transaction: t,
@@ -138,22 +134,25 @@ async function recalculerTotalCommande(commandeId, t) {
         }
     }
 
-    await commande.update(
-        { montantTotal, tauxCommissionSnapshot, montantCommissionSnapshot },
-        { transaction: t }
-    );
+    await commande.update({ montantTotal, tauxCommissionSnapshot, montantCommissionSnapshot }, { transaction: t });
     return commande;
 }
 
-// Créer une commande complète (Panier) avec notification des fournisseurs
 exports.create = async (req, res) => {
     const t = await sequelize.transaction();
     try {
+        const userId = req.user?.id;
+        if (!userId) {
+            await t.rollback();
+            return res.status(401).json({ success: false, message: 'Non authentifié.' });
+        }
+
         const {
             produits,
             fraisLivraison,
             modeLivraison,
             adresseLivraison,
+            telephoneContact,
             telephoneLivraison,
         } = req.body;
 
@@ -170,18 +169,19 @@ exports.create = async (req, res) => {
 
         for (const item of produits) {
             const quantite = Number(item.quantite);
-            if (!item.produitId || !Number.isFinite(quantite) || quantite <= 0) {
+            const produitId = Number(item.produitId);
+            if (!Number.isInteger(produitId) || produitId <= 0 || !Number.isFinite(quantite) || quantite <= 0) {
                 await t.rollback();
                 return res.status(400).json({ success: false, message: 'Produit ou quantité invalide.' });
             }
 
-            const produit = await Produit.findByPk(item.produitId, {
-                include: [{ model: Fournisseur, as: 'fournisseur' }],
+            const produit = await Produit.findByPk(produitId, {
+                include: [{ model: Fournisseur, as: 'fournisseur', required: false }],
                 transaction: t,
             });
             if (!produit) {
                 await t.rollback();
-                return res.status(404).json({ success: false, message: `Produit #${item.produitId} introuvable.` });
+                return res.status(404).json({ success: false, message: `Produit #${produitId} introuvable.` });
             }
 
             const prixUnitaire = Math.round(Number(produit.prix || 0));
@@ -194,15 +194,12 @@ exports.create = async (req, res) => {
                 fournisseurId: produit.fournisseurId,
                 quantite,
                 prixUnitaire,
-                sousTotal,
             });
 
             if (produit.fournisseurId) {
                 if (!fournisseursMap[produit.fournisseurId]) fournisseursMap[produit.fournisseurId] = [];
                 fournisseursMap[produit.fournisseurId].push({ produit, quantite, sousTotal });
-                if (produit.fournisseur) {
-                    fournisseursObjets.set(produit.fournisseurId, produit.fournisseur);
-                }
+                if (produit.fournisseur) fournisseursObjets.set(produit.fournisseurId, produit.fournisseur);
                 const prev = sousTotauxParFourn.get(produit.fournisseurId) || {
                     sousTotal: 0,
                     fournisseur: produit.fournisseur || null,
@@ -228,15 +225,17 @@ exports.create = async (req, res) => {
             montantCommissionSnapshot = snap.montantCommissionSnapshot;
         }
 
+        const telFinal = telephoneContact ?? telephoneLivraison ?? null;
+
         const commande = await Commande.create(
             {
-                clientId: req.user.id,
+                clientId: userId,
                 fournisseurId: fournisseurPrincipalId,
                 modeLivraison: livraison.modeLivraison,
                 statutFraisLivraison: livraison.statutFraisLivraison,
                 fraisLivraison: livraison.fraisLivraison,
                 adresseLivraison: adresseLivraison ? String(adresseLivraison).trim() : null,
-                telephoneLivraison: telephoneLivraison ? String(telephoneLivraison).trim() : null,
+                telephoneContact: telFinal ? String(telFinal).trim() : null,
                 codeConfirmation,
                 tauxCommissionSnapshot,
                 montantCommissionSnapshot,
@@ -287,30 +286,35 @@ exports.create = async (req, res) => {
             montant_total: montantTotal,
             modeLivraison: livraison.modeLivraison,
             statutFraisLivraison: livraison.statutFraisLivraison,
+            statutPaiement: 'en_attente',
             tauxCommissionSnapshot,
             montantCommissionSnapshot,
-            codeConfirmation,
-            message: 'Commande validée et transmise aux fournisseurs avec succès.',
+            message: 'Commande créée. Veuillez procéder au paiement.',
         });
     } catch (error) {
         if (!t.finished) await t.rollback();
         console.error('Erreur create commande:', error);
-        return res.status(500).json({ success: false, message: error.message });
+        return res.status(500).json({ success: false, message: 'Erreur serveur lors de la création de commande.' });
     }
 };
 
-// Définir les frais de livraison (mode Kanari "à définir")
 exports.definirFraisLivraison = async (req, res) => {
     const t = await sequelize.transaction();
     try {
+        const id = parseInt(req.params.id, 10);
+        if (Number.isNaN(id)) {
+            await t.rollback();
+            return res.status(400).json({ success: false, message: 'ID commande invalide.' });
+        }
+
         const frais = Number(req.body.fraisLivraison);
         if (!Number.isFinite(frais) || frais < 0) {
             await t.rollback();
             return res.status(400).json({ success: false, message: 'Frais de livraison invalides.' });
         }
 
-        const commande = await Commande.findByPk(req.params.id, {
-            include: [{ model: CommandeProduit, as: 'itemsCommande' }],
+        const commande = await Commande.findByPk(id, {
+            include: [{ model: CommandeProduit, as: 'itemsCommande', required: false }],
             transaction: t,
             lock: t.LOCK.UPDATE,
         });
@@ -319,8 +323,8 @@ exports.definirFraisLivraison = async (req, res) => {
             return res.status(404).json({ success: false, message: 'Commande introuvable.' });
         }
 
-        if (req.user.role !== 'admin') {
-            const profil = await Fournisseur.findOne({ where: { userId: req.user.id }, attributes: ['id'] });
+        if (req.user?.role !== 'admin') {
+            const profil = await Fournisseur.findOne({ where: { userId: req.user?.id }, attributes: ['id'] });
             const concerne =
                 !!profil &&
                 (commande.fournisseurId === profil.id ||
@@ -332,11 +336,7 @@ exports.definirFraisLivraison = async (req, res) => {
         }
 
         await commande.update(
-            {
-                modeLivraison: 'kanari',
-                fraisLivraison: Math.round(frais),
-                statutFraisLivraison: 'defini',
-            },
+            { modeLivraison: 'kanari', fraisLivraison: Math.round(frais), statutFraisLivraison: 'defini' },
             { transaction: t }
         );
 
@@ -345,77 +345,77 @@ exports.definirFraisLivraison = async (req, res) => {
         return res.json({ success: true, data: commandeMaj });
     } catch (error) {
         if (!t.finished) await t.rollback();
-        return res.status(500).json({ success: false, message: error.message });
+        return res.status(500).json({ success: false, message: 'Erreur serveur.' });
     }
 };
 
-// Valider la remise avec le code à 6 chiffres
 exports.confirmerLivraison = async (req, res) => {
     try {
+        const id = parseInt(req.params.id, 10);
+        if (Number.isNaN(id)) {
+            return res.status(400).json({ success: false, message: 'ID commande invalide.' });
+        }
+
         const codeSaisi = String(req.body.codeConfirmation || '').trim();
         if (!/^\d{6}$/.test(codeSaisi)) {
             return res.status(400).json({ success: false, message: 'Code de confirmation à 6 chiffres requis.' });
         }
 
-        const commande = await Commande.findByPk(req.params.id, {
-            include: [{ model: CommandeProduit, as: 'itemsCommande' }],
+        const commande = await Commande.findByPk(id, {
+            include: [{ model: CommandeProduit, as: 'itemsCommande', required: false }],
         });
         if (!commande) {
             return res.status(404).json({ success: false, message: 'Commande introuvable.' });
         }
 
-        if (req.user.role !== 'admin' && commande.clientId !== req.user.id) {
-            const profil = await Fournisseur.findOne({ where: { userId: req.user.id }, attributes: ['id'] });
+        if (!['valide', 'paye', 'payé'].includes(String(commande.statutPaiement || '').toLowerCase())) {
+            return res.status(400).json({ success: false, message: 'Le paiement doit être validé avant la remise.' });
+        }
+
+        if (req.user?.role !== 'admin' && commande.clientId !== req.user?.id) {
+            const profil = await Fournisseur.findOne({ where: { userId: req.user?.id }, attributes: ['id'] });
             const concerne =
                 !!profil &&
                 (commande.fournisseurId === profil.id ||
                     (commande.itemsCommande || []).some((i) => i.fournisseurId === profil.id));
-            if (!concerne) {
-                return res.status(403).json({ success: false, message: 'Accès refusé.' });
-            }
+            if (!concerne) return res.status(403).json({ success: false, message: 'Accès refusé.' });
         }
 
         if (!commande.codeConfirmation || commande.codeConfirmation !== codeSaisi) {
             return res.status(400).json({ success: false, message: 'Code de confirmation incorrect.' });
         }
 
-        await commande.update({
-            statut: 'livrée',
-            confirmeLe: new Date(),
-        });
-
-        return res.json({
-            success: true,
-            message: 'Livraison confirmée avec succès.',
-            data: commande,
-        });
+        await commande.update({ statut: 'livrée', confirmeLe: new Date() });
+        return res.json({ success: true, message: 'Livraison confirmée avec succès.', data: commande });
     } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
+        return res.status(500).json({ success: false, message: 'Erreur serveur.' });
     }
 };
 
-// Récupérer les commandes (filtrées par rôle)
 exports.getAll = async (req, res) => {
     try {
-        if (req.user.role === 'fournisseur') {
-            return exports.getByFournisseur(req, res);
-        }
+        if (!req.user?.id) return res.status(401).json({ success: false, message: 'Non authentifié.' });
+        if (req.user.role === 'fournisseur') return exports.getByFournisseur(req, res);
 
         const where = req.user.role === 'admin' ? {} : { clientId: req.user.id };
         const commandes = await Commande.findAll({
             where,
+            attributes: { exclude: ['codeConfirmation'] },
             include: [
                 {
                     model: CommandeProduit,
                     as: 'itemsCommande',
+                    required: false,
                     include: [
                         {
                             model: Produit,
                             as: 'produitCommandeProduit',
+                            required: false,
                             include: [
                                 {
                                     model: Fournisseur,
                                     as: 'fournisseur',
+                                    required: false,
                                     attributes: ['id', 'nomEntreprise', 'telephone', 'tauxCommission'],
                                 },
                             ],
@@ -427,19 +427,18 @@ exports.getAll = async (req, res) => {
         });
         return res.json({ success: true, data: commandes });
     } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
+        console.error('Erreur getAll commandes:', error);
+        return res.status(500).json({ success: false, message: 'Erreur serveur.' });
     }
 };
 
-// Récupérer les commandes contenant les produits du fournisseur connecté
 exports.getByFournisseur = async (req, res) => {
     try {
-        const fournisseur = await Fournisseur.findOne({ where: { userId: req.user.id } });
-        if (!fournisseur) {
-            return res.status(404).json({ success: false, message: 'Profil fournisseur introuvable.' });
-        }
+        const fournisseur = await Fournisseur.findOne({ where: { userId: req.user?.id } });
+        if (!fournisseur) return res.status(404).json({ success: false, message: 'Profil fournisseur introuvable.' });
 
         const commandes = await Commande.findAll({
+            attributes: { exclude: ['codeConfirmation'] },
             include: [
                 {
                     model: CommandeProduit,
@@ -455,6 +454,7 @@ exports.getByFournisseur = async (req, res) => {
                                 {
                                     model: Fournisseur,
                                     as: 'fournisseur',
+                                    required: false,
                                     attributes: ['id', 'nomEntreprise', 'telephone', 'tauxCommission'],
                                 },
                             ],
@@ -474,26 +474,31 @@ exports.getByFournisseur = async (req, res) => {
         return res.json({ success: true, data });
     } catch (error) {
         console.error('Erreur getByFournisseur :', error);
-        return res.status(500).json({ success: false, message: error.message });
+        return res.status(500).json({ success: false, message: 'Erreur serveur.' });
     }
 };
 
-// Récupérer une commande par ID (avec contrôle d'accès)
 exports.getById = async (req, res) => {
     try {
-        const commande = await Commande.findByPk(req.params.id, {
+        const id = parseInt(req.params.id, 10);
+        if (Number.isNaN(id)) return res.status(400).json({ success: false, message: 'ID commande invalide.' });
+
+        const commande = await Commande.findByPk(id, {
             include: [
                 {
                     model: CommandeProduit,
                     as: 'itemsCommande',
+                    required: false,
                     include: [
                         {
                             model: Produit,
                             as: 'produitCommandeProduit',
+                            required: false,
                             include: [
                                 {
                                     model: Fournisseur,
                                     as: 'fournisseur',
+                                    required: false,
                                     attributes: ['id', 'nomEntreprise', 'telephone', 'tauxCommission'],
                                 },
                             ],
@@ -504,25 +509,29 @@ exports.getById = async (req, res) => {
         });
         if (!commande) return res.status(404).json({ success: false, message: 'Commande non trouvée' });
 
-        if (req.user.role !== 'admin' && commande.clientId !== req.user.id) {
-            const profil = await Fournisseur.findOne({ where: { userId: req.user.id }, attributes: ['id'] });
+        if (req.user?.role !== 'admin' && commande.clientId !== req.user?.id) {
+            const profil = await Fournisseur.findOne({ where: { userId: req.user?.id }, attributes: ['id'] });
             const concerneFournisseur =
                 !!profil &&
                 (commande.itemsCommande || []).some(
                     (item) => (item.fournisseurId ?? item.produitCommandeProduit?.fournisseurId) === profil.id
                 );
-            if (!concerneFournisseur) {
-                return res.status(403).json({ success: false, message: 'Accès refusé.' });
-            }
+            if (!concerneFournisseur) return res.status(403).json({ success: false, message: 'Accès refusé.' });
         }
 
-        return res.json({ success: true, data: commande });
+        const json = commande.toJSON();
+        const estPayee = ['valide', 'paye', 'payé'].includes(String(json.statutPaiement || '').toLowerCase());
+        if (!estPayee && req.user?.role !== 'admin') {
+            delete json.codeConfirmation;
+        }
+
+        return res.json({ success: true, data: json });
     } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
+        console.error('Erreur getById commande:', error);
+        return res.status(500).json({ success: false, message: 'Erreur serveur.' });
     }
 };
 
-// Ajouter un produit à une commande existante (propriétaire + non payée + recalcul total)
 exports.ajouterProduitALaCommande = async (req, res) => {
     const t = await sequelize.transaction();
     try {
@@ -538,7 +547,7 @@ exports.ajouterProduitALaCommande = async (req, res) => {
             await t.rollback();
             return res.status(404).json({ success: false, message: 'Commande introuvable.' });
         }
-        if (req.user.role !== 'admin' && commande.clientId !== req.user.id) {
+        if (req.user?.role !== 'admin' && commande.clientId !== req.user?.id) {
             await t.rollback();
             return res.status(403).json({ success: false, message: 'Cette commande ne vous appartient pas.' });
         }
@@ -549,9 +558,7 @@ exports.ajouterProduitALaCommande = async (req, res) => {
         });
         if (paiementBloquant) {
             await t.rollback();
-            return res
-                .status(409)
-                .json({ success: false, message: 'Impossible de modifier une commande déjà payée ou en attente.' });
+            return res.status(409).json({ success: false, message: 'Impossible de modifier une commande déjà payée ou en attente.' });
         }
 
         const produit = await Produit.findByPk(produitId, { transaction: t });
@@ -575,13 +582,9 @@ exports.ajouterProduitALaCommande = async (req, res) => {
         const commandeMaj = await recalculerTotalCommande(commandeId, t);
         await t.commit();
 
-        return res.status(201).json({
-            success: true,
-            data: item,
-            montantTotal: commandeMaj?.montantTotal,
-        });
+        return res.status(201).json({ success: true, data: item, montantTotal: commandeMaj?.montantTotal });
     } catch (error) {
         if (!t.finished) await t.rollback();
-        return res.status(500).json({ success: false, message: error.message });
+        return res.status(500).json({ success: false, message: 'Erreur serveur.' });
     }
 };

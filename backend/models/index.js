@@ -65,7 +65,7 @@ Commande.belongsTo(User, { foreignKey: 'clientId', as: 'clientCommande' });
 Commande.hasMany(Facture, { foreignKey: 'commandeId', as: 'facturesCommande' });
 Facture.belongsTo(Commande, { foreignKey: 'commandeId', as: 'factureCommande' });
 
-Commande.hasMany(Paiement, { foreignKey: 'commandeId', as: 'paiements' });
+Commande.hasMany(Paiement, { foreignKey: 'commandeId', as: 'paiementsCommande' });
 Paiement.belongsTo(Commande, { foreignKey: 'commandeId', as: 'commande' });
 
 Commande.hasMany(CommandeProduit, { foreignKey: 'commandeId', as: 'itemsCommande' });
@@ -77,14 +77,14 @@ CommandeProduit.belongsTo(Produit, { foreignKey: 'produitId', as: 'produitComman
 User.hasMany(Reservation, { foreignKey: 'clientId', as: 'reservationsClient' });
 Reservation.belongsTo(User, { foreignKey: 'clientId', as: 'client' });
 
-Reservation.hasMany(Paiement, { foreignKey: 'reservationId', as: 'paiements' });
+Reservation.hasMany(Paiement, { foreignKey: 'reservationId', as: 'paiementsReservation' });
 Paiement.belongsTo(Reservation, { foreignKey: 'reservationId', as: 'reservation' });
 
 Reservation.hasMany(Message, { foreignKey: 'reservationId', as: 'messages' });
 Message.belongsTo(Reservation, { foreignKey: 'reservationId', as: 'reservationMessage' });
 
 // Paiement (Relation User)
-User.hasMany(Paiement, { foreignKey: 'clientId', as: 'paiements' });
+User.hasMany(Paiement, { foreignKey: 'clientId', as: 'paiementsClient' });
 Paiement.belongsTo(User, { foreignKey: 'clientId', as: 'client' });
 
 // Messages & Devis
