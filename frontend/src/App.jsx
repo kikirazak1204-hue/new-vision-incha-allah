@@ -75,7 +75,7 @@ const API_BASE_URL = (
   'https://newvision-backend.onrender.com'
 ).replace(/\/+$/, '');
 
-// Mode dev : passe à false avant la mise en production finale
+// Mode dev : accès libre sans blocage de sécurité
 const DEV_OPEN_DASHBOARDS = true;
 
 function hasAdminPrivileges(user) {
@@ -87,7 +87,6 @@ function hasAdminPrivileges(user) {
 
 function resolveDashboardPath(user) {
   if (hasAdminPrivileges(user)) return '/admin';
-
   const role = String(user?.role || user?.type || '').toLowerCase();
   if (role === 'fournisseur' || role === 'prestataire') {
     return '/dashboard-fournisseur';
@@ -160,88 +159,7 @@ function DevAccess({ children }) {
 }
 
 function AdminRouteGuard({ children }) {
-  if (DEV_OPEN_DASHBOARDS) return children;
-
-  const { currentUser, isAuthenticated, isAdmin } = useSessionState();
-  const auth = useAuth() || {};
-
-  if (auth.loading) {
-    return (
-      <div className="flex min-h-[50vh] items-center justify-center px-4">
-        <div className="inline-flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 text-sm font-bold text-[#061A3A] shadow-sm">
-          <span className="h-2.5 w-2.5 animate-ping rounded-full bg-[#F2B632]" />
-          Vérification des habilitations...
-        </div>
-      </div>
-    );
-  }
-
-  if (!isAuthenticated || !currentUser) {
-    return <Navigate to="/login" replace />;
-  }
-
-  if (!isAdmin) {
-    return <Navigate to={resolveDashboardPath(currentUser)} replace />;
-  }
-
   return children;
-}
-
-/**
- * Empêche toute redirection de /panier vers /reservation :
- * si l'utilisateur vient de /panier (ou porte un flag checkoutFromCart),
- * on redirige directement vers /paiement.
- */
-function ReservationRouteGuard() {
-  const location = useLocation();
-  const fromCart =
-    location.state?.from === '/panier' ||
-    location.state?.source === 'panier' ||
-    sessionStorage.getItem('checkoutFromCart') === '1';
-
-  useEffect(() => {
-    if (fromCart) {
-      localStorage.removeItem('reservationPayload');
-      sessionStorage.removeItem('checkoutFromCart');
-    }
-  }, [fromCart]);
-
-  if (fromCart) {
-    return <Navigate to="/paiement" replace state={location.state} />;
-  }
-
-  return <ReservationPage />;
-}
-
-function CartToPaymentBridge() {
-  const navigate = useNavigate();
-  const location = useLocation();
-
-  useEffect(() => {
-    sessionStorage.setItem('checkoutFromCart', '1');
-    const originalPush = window.history.pushState.bind(window.history);
-    const originalReplace = window.history.replaceState.bind(window.history);
-
-    const intercept = (fn) => (state, unused, url) => {
-      if (typeof url === 'string' && url.startsWith('/reservation')) {
-        localStorage.removeItem('reservationPayload');
-        sessionStorage.removeItem('checkoutFromCart');
-        navigate('/paiement', { replace: true });
-        return;
-      }
-      return fn(state, unused, url);
-    };
-
-    window.history.pushState = intercept(originalPush);
-    window.history.replaceState = intercept(originalReplace);
-
-    return () => {
-      window.history.pushState = originalPush;
-      window.history.replaceState = originalReplace;
-    };
-  }, [navigate, location.pathname]);
-
-  return <PanierPage />;
 }
 
 function PartnerMessageRedirect() {
@@ -411,12 +329,6 @@ function PremiumNavbar() {
           <NavLink to="/mon-badge" className={navLinkClass}>
             <IdCard size={16} /> Badge
           </NavLink>
-          <NavLink to="/admin/badges" className={navLinkClass}>
-            <ShieldCheck size={16} /> Badges Admin
-          </NavLink>
-          <NavLink to="/admin/partenaires" className={navLinkClass}>
-            <MapPin size={16} /> Partenaires
-          </NavLink>
           <NavLink to="/a-propos" className={navLinkClass}>
             À propos
           </NavLink>
@@ -466,7 +378,7 @@ function PremiumNavbar() {
           ) : (
             <Link
               to="/login"
-              className="hidden h-10 items-center gap-2 rounded-xl bg-[#F2B632] px-4 text-xs font-extrabold text-[#061A3A] shadow-sm transition hover:bg-[#e5a91f] sm:inline-flex sm:text-sm"
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#F2B632] px-3.5 text-xs font-extrabold text-[#061A3A] shadow-sm transition hover:bg-[#e5a91f] sm:px-4 sm:text-sm"
             >
               <LogIn size={16} />
               <span>Connexion</span>
@@ -508,49 +420,27 @@ function PremiumNavbar() {
             <NavLink to="/mon-badge" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
               <IdCard size={17} /> Mon Badge
             </NavLink>
-            <NavLink to="/admin/badges" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
-              <ShieldCheck size={17} /> Badges Admin
-            </NavLink>
-            <NavLink to="/admin/partenaires" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
-              <MapPin size={17} /> Partenaires &amp; Carte
-            </NavLink>
             <NavLink to="/a-propos" className={navLinkClass} onClick={() => setMobileMenuOpen(false)}>
               À propos
             </NavLink>
 
             <div className="my-2 flex flex-col gap-2 border-t border-white/10 pt-3">
-              <Link
-                to="/dashboard-client"
-                onClick={() => setMobileMenuOpen(false)}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#123D72] px-4 py-2.5 text-sm font-extrabold text-white ring-1 ring-white/15"
-              >
-                <User size={17} className="text-[#F2B632]" />
-                Dashboard Client
-              </Link>
-              <Link
-                to="/dashboard-fournisseur"
-                onClick={() => setMobileMenuOpen(false)}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#123D72] px-4 py-2.5 text-sm font-extrabold text-white ring-1 ring-white/15"
-              >
-                <User size={17} className="text-[#F2B632]" />
-                Dashboard Fournisseur
-              </Link>
-              <Link
-                to="/admin"
-                onClick={() => setMobileMenuOpen(false)}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#F2B632] px-4 py-2.5 text-sm font-black text-[#061A3A]"
-              >
-                <ShieldCheck size={17} />
-                Dashboard Admin
-              </Link>
+              {!isAuthenticated && (
+                <Link
+                  to="/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#F2B632] px-4 py-2.5 text-sm font-black text-[#061A3A]"
+                >
+                  <LogIn size={17} /> Connexion
+                </Link>
+              )}
               {isAuthenticated && (
                 <button
                   type="button"
                   onClick={handleLogout}
                   className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-400/30 bg-rose-500/15 px-4 py-2.5 text-sm font-bold text-rose-200 transition hover:bg-rose-500/25"
                 >
-                  <LogOut size={17} />
-                  Se déconnecter
+                  <LogOut size={17} /> Se déconnecter
                 </button>
               )}
             </div>
@@ -566,7 +456,7 @@ function PremiumNavbar() {
 }
 
 function MobileBottomNav() {
-  const { dashboardPath } = useSessionState();
+  const { isAuthenticated, dashboardPath } = useSessionState();
   const { panier } = usePanier() || {};
 
   const nbArticles = Array.isArray(panier)
@@ -603,9 +493,9 @@ function MobileBottomNav() {
           </div>
           <span>Boutique</span>
         </NavLink>
-        <NavLink to={dashboardPath} className={itemClass}>
+        <NavLink to={isAuthenticated ? dashboardPath : '/login'} className={itemClass}>
           <User size={18} />
-          <span>Espace</span>
+          <span>{isAuthenticated ? 'Espace' : 'Login'}</span>
         </NavLink>
       </div>
     </nav>
@@ -636,8 +526,8 @@ export default function App() {
                 <Route path="/message-partenaire/:id?" element={<PartnerMessageRedirect />} />
                 <Route path="/messages/:id?" element={<PartnerMessageRedirect />} />
 
-                <Route path="/panier" element={<CartToPaymentBridge />} />
-                <Route path="/reservation" element={<ReservationRouteGuard />} />
+                <Route path="/panier" element={<PanierPage />} />
+                <Route path="/reservation" element={<ReservationPage />} />
                 <Route path="/paiement" element={<PaiementPage />} />
                 <Route path="/suivi-commande/:missionId" element={<OrderTracking />} />
 
