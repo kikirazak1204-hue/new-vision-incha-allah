@@ -84,16 +84,10 @@ const paiementExistant = (commandeId, reservationId, typePaiement, t) =>
     });
 
 const verifierCommandeAvantPaiement = async (commandeId, t) => {
-    if (!commandeId) return;
+    if (!commandeId) return null;
     const cmd = await Commande.findByPk(Number(commandeId), { transaction: t });
     if (!cmd) throw new ErreurPaiement(404, 'Commande introuvable.');
-    if (cmd.modeLivraison === 'kanari' && cmd.statutFraisLivraison === 'a_definir') {
-        throw new ErreurPaiement(
-            409,
-            'Les frais de livraison Kanari ne sont pas encore définis pour cette commande.',
-            'FRAIS_A_DEFINIR'
-        );
-    }
+    return cmd;
 };
 
 const INCLUDES = [
@@ -156,7 +150,10 @@ exports.getAPayer = async (req, res) => {
         if ([commandeId, reservationId, depot].filter(Boolean).length !== 1) {
             throw new ErreurPaiement(400, 'Fournir commandeId, reservationId ou depot.');
         }
-        await verifierCommandeAvantPaiement(commandeId);
+        const cmd = await verifierCommandeAvantPaiement(commandeId);
+        const fraisLivraisonEnAttente = Boolean(
+            cmd && cmd.modeLivraison === 'kanari' && cmd.statutFraisLivraison === 'a_definir'
+        );
 
         const du = await calculerDu({ commandeId, reservationId, depotMontant: depot, user: req.user });
 
@@ -177,6 +174,8 @@ exports.getAPayer = async (req, res) => {
             success: true,
             data: {
                 ...visible,
+                fraisLivraisonEnAttente,
+                statutFraisLivraison: cmd?.statutFraisLivraison || null,
                 destinataire: destinataire || null,
                 partenaire: destinataire || null,
                 multiPartenaires: Boolean(multiPartenaires),
