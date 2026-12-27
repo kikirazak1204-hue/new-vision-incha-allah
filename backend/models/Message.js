@@ -15,6 +15,7 @@ const Message = sequelize.define('Message', {
     },
     contenu: { type: DataTypes.TEXT, allowNull: true },
     audioUrl: { type: DataTypes.STRING, allowNull: true },
+    duree: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     lu: { type: DataTypes.BOOLEAN, defaultValue: false },
 }, {
     tableName: 'messages',

@@ -191,7 +191,7 @@ exports.create = async (req, res) => {
             itemsValides.push({
                 produit,
                 produitId: produit.id,
-                fournisseurId: produit.fournisseurId,
+                fournisseurId: produit.fournisseurId ?? null,
                 quantite,
                 prixUnitaire,
             });
@@ -293,7 +293,7 @@ exports.create = async (req, res) => {
         });
     } catch (error) {
         if (!t.finished) await t.rollback();
-        console.error('Erreur create commande:', error);
+        console.error('Erreur create commande:', error?.parent?.sqlMessage || error);
         return res.status(500).json({ success: false, message: 'Erreur serveur lors de la création de commande.' });
     }
 };
@@ -345,6 +345,7 @@ exports.definirFraisLivraison = async (req, res) => {
         return res.json({ success: true, data: commandeMaj });
     } catch (error) {
         if (!t.finished) await t.rollback();
+        console.error('Erreur definirFraisLivraison:', error?.parent?.sqlMessage || error);
         return res.status(500).json({ success: false, message: 'Erreur serveur.' });
     }
 };
@@ -388,6 +389,7 @@ exports.confirmerLivraison = async (req, res) => {
         await commande.update({ statut: 'livrée', confirmeLe: new Date() });
         return res.json({ success: true, message: 'Livraison confirmée avec succès.', data: commande });
     } catch (error) {
+        console.error('Erreur confirmerLivraison:', error?.parent?.sqlMessage || error);
         return res.status(500).json({ success: false, message: 'Erreur serveur.' });
     }
 };
@@ -427,7 +429,7 @@ exports.getAll = async (req, res) => {
         });
         return res.json({ success: true, data: commandes });
     } catch (error) {
-        console.error('Erreur getAll commandes:', error);
+        console.error('Erreur getAll commandes:', error?.parent?.sqlMessage || error);
         return res.status(500).json({ success: false, message: 'Erreur serveur.' });
     }
 };
@@ -473,7 +475,7 @@ exports.getByFournisseur = async (req, res) => {
 
         return res.json({ success: true, data });
     } catch (error) {
-        console.error('Erreur getByFournisseur :', error);
+        console.error('Erreur getByFournisseur :', error?.parent?.sqlMessage || error);
         return res.status(500).json({ success: false, message: 'Erreur serveur.' });
     }
 };
@@ -527,7 +529,7 @@ exports.getById = async (req, res) => {
 
         return res.json({ success: true, data: json });
     } catch (error) {
-        console.error('Erreur getById commande:', error);
+        console.error('Erreur getById commande:', error?.parent?.sqlMessage || error);
         return res.status(500).json({ success: false, message: 'Erreur serveur.' });
     }
 };
@@ -535,9 +537,18 @@ exports.getById = async (req, res) => {
 exports.ajouterProduitALaCommande = async (req, res) => {
     const t = await sequelize.transaction();
     try {
-        const { commandeId, produitId, quantite } = req.body;
-        const qte = Number(quantite);
-        if (!commandeId || !produitId || !Number.isFinite(qte) || qte <= 0) {
+        const commandeId = Number(req.body?.commandeId);
+        const produitId = Number(req.body?.produitId);
+        const qte = Number(req.body?.quantite);
+
+        if (
+            !Number.isInteger(commandeId) ||
+            commandeId <= 0 ||
+            !Number.isInteger(produitId) ||
+            produitId <= 0 ||
+            !Number.isFinite(qte) ||
+            qte <= 0
+        ) {
             await t.rollback();
             return res.status(400).json({ success: false, message: 'Paramètres invalides.' });
         }
@@ -558,7 +569,10 @@ exports.ajouterProduitALaCommande = async (req, res) => {
         });
         if (paiementBloquant) {
             await t.rollback();
-            return res.status(409).json({ success: false, message: 'Impossible de modifier une commande déjà payée ou en attente.' });
+            return res.status(409).json({
+                success: false,
+                message: 'Impossible de modifier une commande déjà payée ou en attente.',
+            });
         }
 
         const produit = await Produit.findByPk(produitId, { transaction: t });
@@ -567,17 +581,31 @@ exports.ajouterProduitALaCommande = async (req, res) => {
             return res.status(404).json({ success: false, message: 'Produit introuvable.' });
         }
 
-        const item = await CommandeProduit.create(
-            {
-                commandeId,
-                produitId,
-                fournisseurId: produit.fournisseurId,
-                quantite: qte,
-                prixUnitaire: Math.round(Number(produit.prix || 0)),
-                nomProduit: produit.nom,
-            },
-            { transaction: t }
-        );
+        const existant = await CommandeProduit.findOne({
+            where: { commandeId, produitId },
+            transaction: t,
+            lock: t.LOCK.UPDATE,
+        });
+
+        let item;
+        if (existant) {
+            item = await existant.update(
+                { quantite: Number(existant.quantite || 0) + qte },
+                { transaction: t }
+            );
+        } else {
+            item = await CommandeProduit.create(
+                {
+                    commandeId,
+                    produitId,
+                    fournisseurId: produit.fournisseurId ?? null,
+                    quantite: qte,
+                    prixUnitaire: Math.round(Number(produit.prix || 0)),
+                    nomProduit: produit.nom,
+                },
+                { transaction: t }
+            );
+        }
 
         const commandeMaj = await recalculerTotalCommande(commandeId, t);
         await t.commit();
@@ -585,6 +613,10 @@ exports.ajouterProduitALaCommande = async (req, res) => {
         return res.status(201).json({ success: true, data: item, montantTotal: commandeMaj?.montantTotal });
     } catch (error) {
         if (!t.finished) await t.rollback();
+        console.error('Erreur ajouterProduitALaCommande:', error?.parent?.sqlMessage || error);
+        if (error?.name === 'SequelizeUniqueConstraintError') {
+            return res.status(409).json({ success: false, message: 'Produit déjà présent sur cette commande.' });
+        }
         return res.status(500).json({ success: false, message: 'Erreur serveur.' });
     }
 };

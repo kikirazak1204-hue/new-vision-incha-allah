@@ -10,10 +10,10 @@ const { Message, User, Reservation, Produit, Fournisseur } = require('../models'
 const INCLUDE_EXPEDITEUR = {
   model: User,
   as: 'expediteur',
-  attributes: ['id', 'nom', 'role']
+  attributes: ['id', 'nom', 'role'],
+  required: false
 };
 
-// Dossier d'upload local pour les vocaux (à servir via app.use('/uploads', express.static(...)))
 const uploadDir = path.join(__dirname, '..', 'uploads', 'vocaux');
 fs.mkdirSync(uploadDir, { recursive: true });
 
@@ -34,13 +34,22 @@ const uploadAudio = multer({
   }
 });
 
+function logSqlError(contexte, err) {
+  console.error(`❌ ${contexte}:`, err?.parent?.sqlMessage || err?.message || err);
+}
+
+function normaliserType(type, audioUrl) {
+  if (type === 'audio' || Boolean(audioUrl)) return 'audio';
+  return 'texte';
+}
+
 async function verifierAccesReservation(reservationId, userId) {
   const resa = await Reservation.findByPk(reservationId, {
-    include: [{ model: Fournisseur, as: 'prestataire', attributes: ['id', 'userId'] }]
+    include: [{ model: Fournisseur, as: 'prestataire', attributes: ['id', 'userId'], required: false }]
   });
   if (!resa) return { ok: false, status: 404, message: 'Réservation introuvable.' };
-  const estClient = resa.clientId === userId;
-  const estPartenaire = resa.prestataire?.userId === userId;
+  const estClient = Number(resa.clientId) === Number(userId);
+  const estPartenaire = Number(resa.prestataire?.userId) === Number(userId);
   if (!estClient && !estPartenaire) {
     return { ok: false, status: 403, message: 'Accès refusé à cette discussion.' };
   }
@@ -49,7 +58,7 @@ async function verifierAccesReservation(reservationId, userId) {
 
 async function resoudreCibleMessage({ reservationId, produitId, clientIdBody, userId }) {
   if (reservationId) {
-    const check = await verifierAccesReservation(reservationId, userId);
+    const check = await verifierAccesReservation(Number(reservationId), userId);
     if (!check.ok) return check;
     return {
       ok: true,
@@ -62,14 +71,14 @@ async function resoudreCibleMessage({ reservationId, produitId, clientIdBody, us
 
   if (produitId) {
     const produit = await Produit.findByPk(Number(produitId), {
-      include: [{ model: Fournisseur, as: 'fournisseur', attributes: ['id', 'userId'] }]
+      include: [{ model: Fournisseur, as: 'fournisseur', attributes: ['id', 'userId'], required: false }]
     });
     if (!produit) return { ok: false, status: 404, message: 'Produit introuvable.' };
     if (!produit.fournisseurId) {
       return { ok: false, status: 400, message: 'Aucun partenaire associé à ce produit.' };
     }
 
-    const estPartenaire = produit.fournisseur?.userId === userId;
+    const estPartenaire = Number(produit.fournisseur?.userId) === Number(userId);
     const clientId = estPartenaire ? Number(clientIdBody) : Number(userId);
     if (!clientId) {
       return { ok: false, status: 400, message: 'clientId requis pour répondre.' };
@@ -108,8 +117,8 @@ router.get('/conversations-partenaire', protect, async (req, res) => {
         clientId: { [Op.ne]: null }
       },
       include: [
-        { model: Produit, as: 'produitMessage', attributes: ['id', 'nom', 'prix', 'image'] },
-        { model: User, as: 'clientMessage', attributes: ['id', 'nom', 'role'] }
+        { model: Produit, as: 'produitMessage', attributes: ['id', 'nom', 'prix', 'image'], required: false },
+        { model: User, as: 'clientMessage', attributes: ['id', 'nom', 'role'], required: false }
       ],
       order: [['createdAt', 'DESC']],
       limit: 200
@@ -130,19 +139,20 @@ router.get('/conversations-partenaire', protect, async (req, res) => {
           produit: m.produitMessage || null,
           client: m.clientMessage || null,
           dernierMessage: apercu,
-          dernierType: m.type || 'text',
+          dernierType: m.type || 'texte',
           dernierAudioUrl: m.audioUrl || null,
           dernierEnvoi: m.createdAt,
           nonLus: 0
         });
       }
-      if (!m.lu && m.senderId !== req.user.id) {
+      if (!m.lu && Number(m.senderId) !== Number(req.user.id)) {
         fils.get(cle).nonLus += 1;
       }
     }
 
     return res.json({ success: true, data: [...fils.values()] });
-  } catch (_err) {
+  } catch (err) {
+    logSqlError('GET /conversations-partenaire', err);
     return res.status(500).json({ success: false, message: 'Erreur chargement conversations.' });
   }
 });
@@ -150,18 +160,23 @@ router.get('/conversations-partenaire', protect, async (req, res) => {
 // ── GET /api/messages/non-lus/:reservationId ───────────────────
 router.get('/non-lus/:reservationId', protect, async (req, res) => {
   try {
-    const check = await verifierAccesReservation(req.params.reservationId, req.user.id);
+    const reservationId = Number(req.params.reservationId);
+    if (!Number.isInteger(reservationId) || reservationId <= 0) {
+      return res.status(400).json({ success: false, message: 'ID réservation invalide.' });
+    }
+    const check = await verifierAccesReservation(reservationId, req.user.id);
     if (!check.ok) return res.status(check.status).json({ success: false, message: check.message });
 
     const count = await Message.count({
       where: {
-        reservationId: req.params.reservationId,
+        reservationId,
         lu: false,
         senderId: { [Op.ne]: req.user.id }
       }
     });
     return res.json({ success: true, count });
-  } catch (_err) {
+  } catch (err) {
+    logSqlError('GET /non-lus/:reservationId', err);
     return res.status(500).json({ success: false, message: 'Erreur serveur.' });
   }
 });
@@ -170,13 +185,16 @@ router.get('/non-lus/:reservationId', protect, async (req, res) => {
 router.get('/produit/:produitId', protect, async (req, res) => {
   try {
     const produitId = Number(req.params.produitId);
+    if (!Number.isInteger(produitId) || produitId <= 0) {
+      return res.status(400).json({ success: false, message: 'ID produit invalide.' });
+    }
     const produit = await Produit.findByPk(produitId, {
-      include: [{ model: Fournisseur, as: 'fournisseur', attributes: ['id', 'userId'] }]
+      include: [{ model: Fournisseur, as: 'fournisseur', attributes: ['id', 'userId'], required: false }]
     });
     if (!produit) return res.status(404).json({ success: false, message: 'Produit introuvable.' });
 
-    const estPartenaire = produit.fournisseur?.userId === req.user.id;
-    const clientId = estPartenaire ? Number(req.query.clientId) : req.user.id;
+    const estPartenaire = Number(produit.fournisseur?.userId) === Number(req.user.id);
+    const clientId = estPartenaire ? Number(req.query.clientId) : Number(req.user.id);
     if (!clientId) {
       return res.status(400).json({ success: false, message: 'clientId requis pour le partenaire.' });
     }
@@ -199,7 +217,8 @@ router.get('/produit/:produitId', protect, async (req, res) => {
     );
 
     return res.json({ success: true, data: messages });
-  } catch (_err) {
+  } catch (err) {
+    logSqlError('GET /produit/:produitId', err);
     return res.status(500).json({ success: false, message: 'Erreur serveur.' });
   }
 });
@@ -207,22 +226,27 @@ router.get('/produit/:produitId', protect, async (req, res) => {
 // ── GET /api/messages/:reservationId ──────────────────────────
 router.get('/:reservationId', protect, async (req, res) => {
   try {
-    const check = await verifierAccesReservation(req.params.reservationId, req.user.id);
+    const reservationId = Number(req.params.reservationId);
+    if (!Number.isInteger(reservationId) || reservationId <= 0) {
+      return res.status(400).json({ success: false, message: 'ID réservation invalide.' });
+    }
+    const check = await verifierAccesReservation(reservationId, req.user.id);
     if (!check.ok) return res.status(check.status).json({ success: false, message: check.message });
 
     const messages = await Message.findAll({
-      where: { reservationId: req.params.reservationId },
+      where: { reservationId },
       include: [INCLUDE_EXPEDITEUR],
       order: [['createdAt', 'ASC']]
     });
 
     await Message.update(
       { lu: true },
-      { where: { reservationId: req.params.reservationId, lu: false, senderId: { [Op.ne]: req.user.id } } }
+      { where: { reservationId, lu: false, senderId: { [Op.ne]: req.user.id } } }
     );
 
     return res.json({ success: true, data: messages });
-  } catch (_err) {
+  } catch (err) {
+    logSqlError('GET /:reservationId', err);
     return res.status(500).json({ success: false, message: 'Erreur serveur.' });
   }
 });
@@ -257,8 +281,9 @@ router.post('/audio', protect, uploadAudio.single('audio'), async (req, res) => 
     });
 
     const complet = await Message.findByPk(msg.id, { include: [INCLUDE_EXPEDITEUR] });
-    return res.status(201).json({ success: true, data: complet });
+    return res.status(201).json({ success: true, data: complet || msg });
   } catch (err) {
+    logSqlError('POST /audio', err);
     const status = err?.message === 'Format audio non supporté.' ? 400 : 500;
     return res.status(status).json({
       success: false,
@@ -275,15 +300,15 @@ router.post('/', protect, async (req, res) => {
       produitId,
       clientId: clientIdBody,
       contenu,
-      type = 'text',
+      type = 'texte',
       audioUrl = null,
       duree = 0
     } = req.body;
 
     const texteNet = typeof contenu === 'string' ? contenu.trim() : '';
-    const estVocal = type === 'audio' || Boolean(audioUrl);
+    const typeFinal = normaliserType(type, audioUrl);
 
-    if (!texteNet && !estVocal) {
+    if (!texteNet && typeFinal !== 'audio') {
       return res.status(400).json({ success: false, message: 'Message vide.' });
     }
 
@@ -303,15 +328,16 @@ router.post('/', protect, async (req, res) => {
       fournisseurId: cible.fournisseurId,
       clientId: cible.clientId,
       senderId: req.user.id,
-      type: estVocal ? 'audio' : 'text',
-      audioUrl: estVocal ? audioUrl : null,
-      duree: estVocal ? Math.max(0, Number(duree) || 0) : null,
+      type: typeFinal,
+      audioUrl: typeFinal === 'audio' ? audioUrl : null,
+      duree: typeFinal === 'audio' ? Math.max(0, Number(duree) || 0) : null,
       contenu: texteNet || 'Message vocal'
     });
 
     const complet = await Message.findByPk(msg.id, { include: [INCLUDE_EXPEDITEUR] });
-    return res.status(201).json({ success: true, data: complet });
-  } catch (_err) {
+    return res.status(201).json({ success: true, data: complet || msg });
+  } catch (err) {
+    logSqlError('POST /', err);
     return res.status(500).json({ success: false, message: 'Erreur envoi.' });
   }
 });

@@ -66,7 +66,7 @@ app.use(cors({
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Sert les fichiers uploadés en local (si Firebase n'est pas utilisé pour un fichier spécifique)
+// Sert les fichiers uploadés en local (inclut /uploads/vocaux)
 app.use('/uploads', express.static(uploadDir));
 
 // ==========================================
@@ -187,6 +187,7 @@ const repairDatabase = async () => {
         "ALTER TABLE messages ADD COLUMN produitId INT NULL;",
         "ALTER TABLE messages ADD COLUMN fournisseurId INT NULL;",
         "ALTER TABLE messages ADD COLUMN clientId INT NULL;",
+        "ALTER TABLE messages ADD COLUMN duree INT NULL;",
         "ALTER TABLE produits ADD COLUMN categorie VARCHAR(255);",
         "ALTER TABLE produits ADD COLUMN quantite INT DEFAULT 0;",
         "ALTER TABLE produits ADD COLUMN images TEXT NULL;",
@@ -235,6 +236,7 @@ const repairDatabase = async () => {
         "ALTER TABLE commandes ADD COLUMN statutPaiement VARCHAR(30) NOT NULL DEFAULT 'non_paye';",
         "ALTER TABLE commandes ADD COLUMN adresseLivraison TEXT;",
         "ALTER TABLE commandes ADD COLUMN telephoneLivraison VARCHAR(30);",
+        "ALTER TABLE commandes ADD COLUMN telephoneContact VARCHAR(30);",
         "ALTER TABLE commande_produits ADD COLUMN prixUnitaire DECIMAL(12,2) NULL;",
         "ALTER TABLE commande_produits ADD COLUMN nomProduit VARCHAR(255) NULL;",
         "ALTER TABLE commande_produits ADD COLUMN fournisseurId INT NULL;",

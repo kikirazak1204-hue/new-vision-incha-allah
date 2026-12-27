@@ -48,14 +48,11 @@ export default function DrawerMessagePartenaire({
   const isOpen = Boolean(ouvert ?? open);
   const handleClose = onFermer ?? onClose;
 
-  const currentUserId =
-    userId ?? user?.id ?? user?._id ?? user?.userId ?? null;
-  const currentUserName =
-    user?.nom ?? user?.name ?? user?.prenom ?? 'Vous';
+  const currentUserId = userId ?? user?.id ?? user?._id ?? user?.userId ?? null;
+  const currentUserName = user?.nom ?? user?.name ?? user?.prenom ?? 'Vous';
 
   const produitId = produit?.id ?? produit?._id ?? null;
-  const fournisseurUserId =
-    produit?.fournisseur?.userId ?? produit?.fournisseurUserId ?? null;
+  const fournisseurUserId = produit?.fournisseur?.userId ?? produit?.fournisseurUserId ?? null;
 
   const isPartnerUser = Boolean(
     user?.role === 'partenaire' ||
@@ -68,7 +65,6 @@ export default function DrawerMessagePartenaire({
         String(currentUserId) === String(fournisseurUserId))
   );
 
-  // Côté routeur : le partenaire doit passer clientId ; le client utilise son propre id
   const clientIdCible = isPartnerUser
     ? Number(clientIdProp ?? interlocuteur?.id ?? interlocuteur?.clientId) || null
     : Number(currentUserId) || null;
@@ -89,6 +85,8 @@ export default function DrawerMessagePartenaire({
   // Enregistrement vocal
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const recordSecondsRef = useRef(0);
+  const cancelRecordRef = useRef(false);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const timerRef = useRef(null);
@@ -96,9 +94,14 @@ export default function DrawerMessagePartenaire({
   const prevCountRef = useRef(0);
 
   const chargerMessages = useCallback(
-    async (silencieux = false) => {
+    async (silencieux = false, signal = null) => {
       if (!isOpen) return;
       if (!reservationId && !produitId) return;
+
+      if (!token) {
+        if (!silencieux) setErreur('Session expirée : reconnecte-toi pour discuter.');
+        return;
+      }
 
       if (isPartnerUser && !reservationId && !clientIdCible) {
         if (!silencieux) {
@@ -120,7 +123,8 @@ export default function DrawerMessagePartenaire({
             }`;
 
         const res = await fetch(url, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          headers: { Authorization: `Bearer ${token}` },
+          ...(signal ? { signal } : {}),
         });
 
         if (!res.ok) {
@@ -144,7 +148,8 @@ export default function DrawerMessagePartenaire({
 
         setMessages(liste);
         setErreur('');
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
         if (!silencieux) {
           setErreur('Connexion au serveur impossible. Vérifie ta connexion.');
         }
@@ -155,15 +160,17 @@ export default function DrawerMessagePartenaire({
     [isOpen, reservationId, produitId, clientIdCible, isPartnerUser, token]
   );
 
-  // Chargement initial + polling temps réel toutes les 4s
   useEffect(() => {
     if (!isOpen) return;
-    chargerMessages(false);
+    const controller = new AbortController();
+    chargerMessages(false, controller.signal);
     const interval = setInterval(() => chargerMessages(true), 4000);
-    return () => clearInterval(interval);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
   }, [isOpen, chargerMessages]);
 
-  // Scroll auto uniquement quand un nouveau message arrive
   useEffect(() => {
     if (messages.length > prevCountRef.current) {
       endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -176,13 +183,11 @@ export default function DrawerMessagePartenaire({
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    cancelRecordRef.current = Boolean(annuler);
     if (annuler) {
       audioChunksRef.current = [];
     }
-    if (
-      mediaRecorderRef.current &&
-      mediaRecorderRef.current.state !== 'inactive'
-    ) {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
     }
     setRecording(false);
@@ -199,6 +204,11 @@ export default function DrawerMessagePartenaire({
     e.preventDefault();
     const contenu = texte.trim();
     if (!contenu || sending) return;
+
+    if (!token) {
+      setErreur('Session expirée : reconnecte-toi pour envoyer un message.');
+      return;
+    }
 
     if (isPartnerUser && !reservationId && !clientIdCible) {
       setErreur('clientId requis pour répondre à ce client.');
@@ -219,16 +229,14 @@ export default function DrawerMessagePartenaire({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(body),
       });
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setErreur(
-          data?.message || `Échec de l'envoi (HTTP ${res.status}).`
-        );
+        setErreur(data?.message || `Échec de l'envoi (HTTP ${res.status}).`);
         return;
       }
 
@@ -248,6 +256,10 @@ export default function DrawerMessagePartenaire({
 
   const demarrerEnregistrement = async () => {
     setErreur('');
+    if (!token) {
+      setErreur('Session expirée : reconnecte-toi pour envoyer un vocal.');
+      return;
+    }
     if (isPartnerUser && !reservationId && !clientIdCible) {
       setErreur('clientId requis pour envoyer un vocal à ce client.');
       return;
@@ -272,6 +284,8 @@ export default function DrawerMessagePartenaire({
 
       mediaRecorderRef.current = mediaRecorder;
       audioChunksRef.current = [];
+      cancelRecordRef.current = false;
+      recordSecondsRef.current = 0;
 
       mediaRecorder.ondataavailable = (event) => {
         if (event.data.size > 0) {
@@ -281,9 +295,9 @@ export default function DrawerMessagePartenaire({
 
       mediaRecorder.onstop = async () => {
         stream.getTracks().forEach((track) => track.stop());
-        if (audioChunksRef.current.length === 0) return;
+        if (cancelRecordRef.current || audioChunksRef.current.length === 0) return;
 
-        const dureeFinale = recordSeconds;
+        const dureeFinale = recordSecondsRef.current;
         const audioBlob = new Blob(audioChunksRef.current, {
           type: mediaRecorder.mimeType || 'audio/webm',
         });
@@ -304,15 +318,13 @@ export default function DrawerMessagePartenaire({
 
           const res = await fetch(`${API_URL}/api/messages/audio`, {
             method: 'POST',
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            headers: { Authorization: `Bearer ${token}` },
             body: formData,
           });
 
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
-            setErreur(
-              data?.message || `Échec de l'envoi vocal (HTTP ${res.status}).`
-            );
+            setErreur(data?.message || `Échec de l'envoi vocal (HTTP ${res.status}).`);
             return;
           }
 
@@ -333,7 +345,8 @@ export default function DrawerMessagePartenaire({
       setRecording(true);
       setRecordSeconds(0);
       timerRef.current = setInterval(() => {
-        setRecordSeconds((s) => s + 1);
+        recordSecondsRef.current += 1;
+        setRecordSeconds(recordSecondsRef.current);
       }, 1000);
     } catch {
       setErreur('Accès au microphone refusé. Autorise le micro dans le navigateur.');
@@ -351,7 +364,6 @@ export default function DrawerMessagePartenaire({
         className="flex h-full w-full max-w-md flex-col bg-[#f4f6fa] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* En-tête */}
         <div className="bg-gradient-to-r from-[#0d1d36] to-[#173056] px-4 py-3.5 text-white shadow-md">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
@@ -360,9 +372,7 @@ export default function DrawerMessagePartenaire({
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h2 className="truncate text-sm font-semibold">
-                    {nomInterlocuteur}
-                  </h2>
+                  <h2 className="truncate text-sm font-semibold">{nomInterlocuteur}</h2>
                   <span className="h-2 w-2 rounded-full bg-emerald-400" />
                 </div>
                 <p className="truncate text-[11px] text-white/75">
@@ -407,7 +417,6 @@ export default function DrawerMessagePartenaire({
           )}
         </div>
 
-        {/* Fil de discussion */}
         <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
           {loading && (
             <div className="flex justify-center py-6">
@@ -420,9 +429,7 @@ export default function DrawerMessagePartenaire({
           {!loading && messages.length === 0 && !erreur && (
             <div className="mx-auto mt-10 max-w-xs rounded-2xl border border-slate-200 bg-white p-5 text-center shadow-sm">
               <p className="text-2xl">💬</p>
-              <p className="mt-2 text-sm font-semibold text-[#10213b]">
-                Démarre la discussion
-              </p>
+              <p className="mt-2 text-sm font-semibold text-[#10213b]">Démarre la discussion</p>
               <p className="mt-1 text-xs leading-relaxed text-slate-500">
                 Écris un message ou envoie un vocal au sujet de ce produit.
               </p>
@@ -455,7 +462,6 @@ export default function DrawerMessagePartenaire({
                 : 'Partenaire';
 
             const auteurNom = isMe ? currentUserName : exp?.nom || nomInterlocuteur;
-
             const audioSrc = resolveMediaUrl(msg.audioUrl || msg.url);
             const isAudio = msg.type === 'audio' || Boolean(audioSrc);
 
@@ -477,9 +483,7 @@ export default function DrawerMessagePartenaire({
                   >
                     {roleLabel}
                   </span>
-                  <span className="text-slate-400">
-                    {formatHeure(msg.createdAt)}
-                  </span>
+                  <span className="text-slate-400">{formatHeure(msg.createdAt)}</span>
                 </div>
 
                 <div
@@ -496,22 +500,13 @@ export default function DrawerMessagePartenaire({
                         {msg.duree ? <span>{formatDuree(msg.duree)}</span> : null}
                       </div>
                       {audioSrc ? (
-                        <audio
-                          controls
-                          preload="metadata"
-                          src={audioSrc}
-                          className="h-9 w-60 max-w-full"
-                        />
+                        <audio controls preload="metadata" src={audioSrc} className="h-9 w-60 max-w-full" />
                       ) : (
-                        <p className="text-xs italic opacity-75">
-                          Audio indisponible sur le serveur.
-                        </p>
+                        <p className="text-xs italic opacity-75">Audio indisponible sur le serveur.</p>
                       )}
                     </div>
                   ) : (
-                    <p className="whitespace-pre-wrap break-words leading-relaxed">
-                      {msg.contenu}
-                    </p>
+                    <p className="whitespace-pre-wrap break-words leading-relaxed">{msg.contenu}</p>
                   )}
                 </div>
               </div>
@@ -526,7 +521,6 @@ export default function DrawerMessagePartenaire({
           </div>
         )}
 
-        {/* Zone de saisie */}
         <div className="border-t border-slate-200 bg-white p-3">
           {recording ? (
             <div className="flex items-center justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 px-3 py-2.5">
@@ -555,10 +549,7 @@ export default function DrawerMessagePartenaire({
               </div>
             </div>
           ) : (
-            <form
-              onSubmit={envoyerMessageTexte}
-              className="flex items-center gap-2"
-            >
+            <form onSubmit={envoyerMessageTexte} className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={demarrerEnregistrement}
