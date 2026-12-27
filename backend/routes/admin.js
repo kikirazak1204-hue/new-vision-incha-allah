@@ -56,19 +56,50 @@ const normalizeReservationStatut = (statut) => {
     return RESERVATION_STATUS_MAP[normalized] || null;
 };
 
+const buildCommandeIncludes = () => {
+    const includes = [];
+
+    if (Commande?.associations?.clientCommande) {
+        includes.push({
+            model: User,
+            as: 'clientCommande',
+            attributes: ['id', 'nom', 'prenom', 'email', 'telephone', 'role'],
+            required: false,
+        });
+    } else if (Commande?.associations?.client) {
+        includes.push({
+            model: User,
+            as: 'client',
+            attributes: ['id', 'nom', 'prenom', 'email', 'telephone', 'role'],
+            required: false,
+        });
+    }
+
+    if (Commande?.associations?.paiementsCommande) {
+        includes.push({
+            model: Paiement,
+            as: 'paiementsCommande',
+            required: false,
+        });
+    }
+
+    return includes;
+};
+
 // ============================================================
 // 📊 STATISTIQUES & UTILISATEURS (CONTRÔLE COMPLET)
 // ============================================================
 
 router.get('/stats', protect, adminOnly, async (req, res) => {
     try {
-        const [totalFournisseurs, enAttente, conformes, totalMissions] = await Promise.all([
+        const [totalFournisseurs, enAttente, conformes, totalMissions, totalCommandes] = await Promise.all([
             Fournisseur.count(),
             Fournisseur.count({ where: { statut: 'EN_ATTENTE' } }),
             Fournisseur.count({ where: { statut: 'CONFORME' } }),
             Reservation.count(),
+            Commande ? Commande.count() : 0,
         ]);
-        res.json({ success: true, data: { totalFournisseurs, enAttente, conformes, totalMissions } });
+        res.json({ success: true, data: { totalFournisseurs, enAttente, conformes, totalMissions, totalCommandes } });
     } catch (err) {
         console.error(err);
         res.status(500).json({ success: false, message: 'Erreur serveur.' });
@@ -254,6 +285,95 @@ router.put('/fournisseurs/:id/statut', protect, adminOnly, async (req, res) => {
 });
 
 // ============================================================
+// 🛒 GESTION DES COMMANDES (BOUTIQUE KANARI)
+// ============================================================
+
+router.get('/commandes', protect, adminOnly, async (req, res) => {
+    try {
+        const where = {};
+        if (req.query.statut) where.statut = req.query.statut;
+        if (req.query.modeLivraison) where.modeLivraison = req.query.modeLivraison;
+        if (req.query.statutFraisLivraison) {
+            where.statutFraisLivraison = req.query.statutFraisLivraison;
+        }
+
+        const limit = Math.min(Number(req.query.limit) || 200, 500);
+        const commandes = await Commande.findAll({
+            where,
+            include: buildCommandeIncludes(),
+            order: [['createdAt', 'DESC']],
+            limit,
+        });
+        res.json({ success: true, data: commandes });
+    } catch (err) {
+        console.error("❌ Erreur GET /commandes :", err);
+        res.status(500).json({ success: false, message: 'Erreur serveur.' });
+    }
+});
+
+router.get('/commandes/:id', protect, adminOnly, async (req, res) => {
+    try {
+        const commande = await Commande.findByPk(req.params.id, {
+            include: buildCommandeIncludes(),
+        });
+        if (!commande) return res.status(404).json({ success: false, message: 'Commande introuvable.' });
+        res.json({ success: true, data: commande });
+    } catch (err) {
+        console.error("❌ Erreur GET /commandes/:id :", err);
+        res.status(500).json({ success: false, message: 'Erreur serveur.' });
+    }
+});
+
+router.patch('/commandes/:id/frais-livraison', protect, adminOnly, async (req, res) => {
+    try {
+        const frais = Number(req.body?.fraisLivraison);
+        if (!Number.isFinite(frais) || frais < 0) {
+            return res.status(400).json({ success: false, message: 'Frais de livraison invalides.' });
+        }
+
+        const commande = await Commande.findByPk(req.params.id);
+        if (!commande) return res.status(404).json({ success: false, message: 'Commande introuvable.' });
+
+        await commande.update({
+            fraisLivraison: frais,
+            statutFraisLivraison: 'defini',
+        });
+        res.json({ success: true, data: commande });
+    } catch (err) {
+        console.error("❌ Erreur PATCH /commandes/:id/frais-livraison :", err);
+        res.status(500).json({ success: false, message: 'Erreur serveur.' });
+    }
+});
+
+router.patch('/commandes/:id/statut', protect, adminOnly, async (req, res) => {
+    try {
+        const statut = String(req.body?.statut || '').trim();
+        if (!statut) return res.status(400).json({ success: false, message: 'Statut requis.' });
+
+        const commande = await Commande.findByPk(req.params.id);
+        if (!commande) return res.status(404).json({ success: false, message: 'Commande introuvable.' });
+
+        await commande.update({ statut });
+        res.json({ success: true, data: commande });
+    } catch (err) {
+        console.error("❌ Erreur PATCH /commandes/:id/statut :", err);
+        res.status(500).json({ success: false, message: 'Erreur serveur.' });
+    }
+});
+
+router.delete('/commandes/:id', protect, adminOnly, async (req, res) => {
+    try {
+        const commande = await Commande.findByPk(req.params.id);
+        if (!commande) return res.status(404).json({ success: false, message: 'Commande introuvable.' });
+        await commande.destroy();
+        res.json({ success: true, message: 'Commande supprimée.' });
+    } catch (err) {
+        console.error("❌ Erreur DELETE /commandes/:id :", err);
+        res.status(500).json({ success: false, message: 'Erreur serveur.' });
+    }
+});
+
+// ============================================================
 // 📅 GESTION DES RÉSERVATIONS (MISSIONS KANARI)
 // ============================================================
 
@@ -408,13 +528,20 @@ router.delete('/reservations/:id', protect, adminOnly, async (req, res) => {
 
 router.get('/paiements', protect, adminOnly, async (req, res) => {
     try {
+        const commandeIncludes = [];
+        if (Commande?.associations?.clientCommande) {
+            commandeIncludes.push({ model: User, as: 'clientCommande', attributes: ['id', 'nom', 'email'] });
+        } else if (Commande?.associations?.client) {
+            commandeIncludes.push({ model: User, as: 'client', attributes: ['id', 'nom', 'email'] });
+        }
+
         const paiements = await Paiement.findAll({
             include: [
                 {
                     model: Commande,
                     as: 'commande',
                     required: false,
-                    include: [{ model: User, as: 'clientCommande', attributes: ['id', 'nom', 'email'] }]
+                    include: commandeIncludes
                 },
                 {
                     model: Reservation,

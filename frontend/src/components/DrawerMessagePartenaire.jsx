@@ -48,6 +48,9 @@ export default function DrawerMessagePartenaire({
   const isOpen = Boolean(ouvert ?? open);
   const handleClose = onFermer ?? onClose;
 
+  const effectiveToken =
+    token || (typeof window !== 'undefined' ? localStorage.getItem('token') : null);
+
   const currentUserId = userId ?? user?.id ?? user?._id ?? user?.userId ?? null;
   const currentUserName = user?.nom ?? user?.name ?? user?.prenom ?? 'Vous';
 
@@ -60,9 +63,12 @@ export default function DrawerMessagePartenaire({
       user?.role === 'vendeur' ||
       user?.role === 'fournisseur' ||
       user?.role === 'admin' ||
+      user?.roleAdmin ||
+      user?.habilitationAdmin ||
       (currentUserId != null &&
         fournisseurUserId != null &&
-        String(currentUserId) === String(fournisseurUserId))
+        String(currentUserId) === String(fournisseurUserId)) ||
+      (clientIdProp != null && String(clientIdProp) !== String(currentUserId))
   );
 
   const clientIdCible = isPartnerUser
@@ -98,7 +104,7 @@ export default function DrawerMessagePartenaire({
       if (!isOpen) return;
       if (!reservationId && !produitId) return;
 
-      if (!token) {
+      if (!effectiveToken) {
         if (!silencieux) setErreur('Session expirée : reconnecte-toi pour discuter.');
         return;
       }
@@ -123,7 +129,7 @@ export default function DrawerMessagePartenaire({
             }`;
 
         const res = await fetch(url, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: `Bearer ${effectiveToken}` },
           ...(signal ? { signal } : {}),
         });
 
@@ -157,7 +163,7 @@ export default function DrawerMessagePartenaire({
         if (!silencieux) setLoading(false);
       }
     },
-    [isOpen, reservationId, produitId, clientIdCible, isPartnerUser, token]
+    [isOpen, reservationId, produitId, clientIdCible, isPartnerUser, effectiveToken]
   );
 
   useEffect(() => {
@@ -205,7 +211,7 @@ export default function DrawerMessagePartenaire({
     const contenu = texte.trim();
     if (!contenu || sending) return;
 
-    if (!token) {
+    if (!effectiveToken) {
       setErreur('Session expirée : reconnecte-toi pour envoyer un message.');
       return;
     }
@@ -229,7 +235,7 @@ export default function DrawerMessagePartenaire({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${effectiveToken}`,
         },
         body: JSON.stringify(body),
       });
@@ -256,7 +262,7 @@ export default function DrawerMessagePartenaire({
 
   const demarrerEnregistrement = async () => {
     setErreur('');
-    if (!token) {
+    if (!effectiveToken) {
       setErreur('Session expirée : reconnecte-toi pour envoyer un vocal.');
       return;
     }
@@ -318,7 +324,7 @@ export default function DrawerMessagePartenaire({
 
           const res = await fetch(`${API_URL}/api/messages/audio`, {
             method: 'POST',
-            headers: { Authorization: `Bearer ${token}` },
+            headers: { Authorization: `Bearer ${effectiveToken}` },
             body: formData,
           });
 

@@ -38,6 +38,12 @@ const normaliserModePaiement = (mode) => {
     return MODES_AUTORISES.has(val) ? val : 'mobile_money';
 };
 
+const hasAdminAccess = (user) => {
+    if (!user) return false;
+    if (user.role === 'admin') return true;
+    return Boolean(user.roleAdmin || user.habilitationAdmin);
+};
+
 const reponseErreur = (res, error, contexte) => {
     if (error instanceof ErreurPaiement) {
         return res.status(error.status).json({
@@ -135,7 +141,7 @@ exports.verifyPaiement = async (req, res) => {
 
         const paiement = await Paiement.findOne({ where: { transactionId: txId }, include: INCLUDES });
         if (!paiement) throw new ErreurPaiement(404, 'Paiement introuvable.');
-        if (paiement.clientId !== req.user.id && req.user.role !== 'admin') {
+        if (paiement.clientId !== req.user.id && !hasAdminAccess(req.user)) {
             throw new ErreurPaiement(403, 'Accès refusé.');
         }
         return res.status(200).json({ success: true, data: paiement });
@@ -146,7 +152,7 @@ exports.verifyPaiement = async (req, res) => {
 
 exports.getAPayer = async (req, res) => {
     try {
-        const { commandeId, reservationId, depot } = req.query;
+        const { commandeId, reservationId, depot, typePaiement } = req.query;
         if ([commandeId, reservationId, depot].filter(Boolean).length !== 1) {
             throw new ErreurPaiement(400, 'Fournir commandeId, reservationId ou depot.');
         }
@@ -155,7 +161,13 @@ exports.getAPayer = async (req, res) => {
             cmd && cmd.modeLivraison === 'kanari' && cmd.statutFraisLivraison === 'a_definir'
         );
 
-        const du = await calculerDu({ commandeId, reservationId, depotMontant: depot, user: req.user });
+        const du = await calculerDu({
+            commandeId,
+            reservationId,
+            depotMontant: depot,
+            typePaiement,
+            user: req.user,
+        });
 
         if (du.typePaiement !== 'DEPOT') {
             const existant = await paiementExistant(commandeId, reservationId, du.typePaiement);
@@ -261,6 +273,7 @@ exports.createMobileMoneyPaiement = async (req, res) => {
             commandeId,
             reservationId,
             depot,
+            typePaiement,
             telephone,
             nom,
             messageClient,
@@ -284,7 +297,14 @@ exports.createMobileMoneyPaiement = async (req, res) => {
             `REF-${Date.now()}-${uuidv4().slice(0, 6).toUpperCase()}`;
         const mode = normaliserModePaiement(modePaiement);
 
-        const du = await calculerDu({ commandeId, reservationId, depotMontant: depot, user: req.user, t });
+        const du = await calculerDu({
+            commandeId,
+            reservationId,
+            depotMontant: depot,
+            typePaiement,
+            user: req.user,
+            t,
+        });
         if (Number(du.montant || 0) <= 0) throw new ErreurPaiement(409, 'Aucun montant à régler.');
 
         if (du.typePaiement !== 'DEPOT') {
@@ -304,7 +324,7 @@ exports.createMobileMoneyPaiement = async (req, res) => {
             (numeroDestinataire ? String(numeroDestinataire).trim() : null);
         const etiquette = du.multiPartenaires
             ? 'Commande multi-partenaires (compte Kanari)'
-            : du.destinataire?.nom || 'destinataire';
+            : du.destinataire?.nom || (du.typePaiement === 'LIVRAISON' ? 'livreur Kanari' : 'destinataire');
         const messageFinal =
             messageClient?.trim() ||
             (numCible ? `Paiement vers ${etiquette} (${numCible})` : null);
@@ -339,7 +359,7 @@ exports.createMobileMoneyPaiement = async (req, res) => {
 exports.payerParPortefeuille = async (req, res) => {
     const t = await sequelize.transaction();
     try {
-        const { commandeId, reservationId, depot } = req.body;
+        const { commandeId, reservationId, depot, typePaiement } = req.body;
         if (!req.user?.id) throw new ErreurPaiement(401, 'Session expirée.');
         if ([commandeId, reservationId, depot].filter(Boolean).length !== 1) {
             throw new ErreurPaiement(400, 'Fournir commandeId, reservationId ou depot.');
@@ -347,7 +367,14 @@ exports.payerParPortefeuille = async (req, res) => {
 
         await verifierCommandeAvantPaiement(commandeId, t);
 
-        const du = await calculerDu({ commandeId, reservationId, depotMontant: depot, user: req.user, t });
+        const du = await calculerDu({
+            commandeId,
+            reservationId,
+            depotMontant: depot,
+            typePaiement,
+            user: req.user,
+            t,
+        });
         if (Number(du.montant || 0) <= 0) throw new ErreurPaiement(409, 'Aucun montant à régler.');
         if (du.typePaiement !== 'DEPOT') {
             const existant = await paiementExistant(commandeId, reservationId, du.typePaiement, t);
@@ -511,14 +538,16 @@ exports.getClientMissions = async (req, res) => {
                     model: Paiement,
                     as: 'paiementsCommande',
                     required: false,
-                    where: { typePaiement: 'COMMANDE' },
+                    where: { typePaiement: { [Op.in]: ['COMMANDE', 'LIVRAISON'] } },
                 },
             ],
             order: [['createdAt', 'DESC']],
         });
 
         const commandes = cmds.map((c) => {
-            const paiement = choisirPaiement(c.paiementsCommande);
+            const tousPaiements = c.paiementsCommande || [];
+            const paiement = choisirPaiement(tousPaiements.filter((p) => p.typePaiement === 'COMMANDE'));
+            const paiementLivraison = choisirPaiement(tousPaiements.filter((p) => p.typePaiement === 'LIVRAISON'));
             const statutCmd = String(c.statut || '').toUpperCase();
             let etat;
             if (paiement?.statut === 'valide') etat = 'paye';
@@ -531,6 +560,7 @@ exports.getClientMissions = async (req, res) => {
             return {
                 commandeId: c.id,
                 montant: Number(c.montantTotal),
+                fraisLivraison: Number(c.fraisLivraison || 0),
                 etat,
                 statutCommande: c.statut,
                 modeLivraison: c.modeLivraison,
@@ -538,6 +568,7 @@ exports.getClientMissions = async (req, res) => {
                 codeConfirmation: etat === 'paye' ? c.codeConfirmation : null,
                 date: c.createdAt,
                 paiement: resumePaiement(paiement),
+                paiementLivraison: resumePaiement(paiementLivraison),
             };
         });
 

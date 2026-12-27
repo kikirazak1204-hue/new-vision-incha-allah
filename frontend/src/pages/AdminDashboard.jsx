@@ -4,6 +4,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import ValidationsAdmin from '../components/admin/ValidationsAdmin';
 import UtilisateursAdmin from '../components/admin/UtilisateursAdmin';
 import ProduitsAdmin from '../components/admin/ProduitsAdmin';
+import CommandesAdmin from '../components/admin/CommandesAdmin';
 import ReservationsAdmin from '../components/admin/ReservationsAdmin';
 import ParametresAdmin from '../components/admin/ParametresAdmin';
 import AbonnementsAdmin from '../components/admin/AbonnementsAdmin';
@@ -39,7 +40,6 @@ function EspaceDossiersContratsRecrutement({ initialUserId, onSelectUser360 }) {
   const [loadingFiche, setLoadingFiche] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
-  // Formulaires Dossier, KYC, Contrat, Recrutement
   const [dossierForm, setDossierForm] = useState({
     matricule: '',
     quartier: '',
@@ -101,7 +101,7 @@ function EspaceDossiersContratsRecrutement({ initialUserId, onSelectUser360 }) {
         if (!selectedUserId && list.length > 0) {
           setSelectedUserId(String(list[0].id));
         }
-      } catch (err) {
+      } catch {
         if (active) {
           setFeedback({ type: 'error', text: 'Impossible de charger la liste des utilisateurs.' });
         }
@@ -351,7 +351,6 @@ function EspaceDossiersContratsRecrutement({ initialUserId, onSelectUser360 }) {
         </div>
       ) : (
         <>
-          {/* Résumé KPI de la fiche 360° */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
               <div className="text-[11px] font-bold uppercase text-slate-500">Identité & Rôle</div>
@@ -395,7 +394,6 @@ function EspaceDossiersContratsRecrutement({ initialUserId, onSelectUser360 }) {
             </div>
           </div>
 
-          {/* Onglets internes de la Fiche 360° */}
           <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
             {[
               { id: 'dossier', label: 'Dossier & Matricule' },
@@ -419,7 +417,6 @@ function EspaceDossiersContratsRecrutement({ initialUserId, onSelectUser360 }) {
             ))}
           </div>
 
-          {/* SOUS-ONGLET 1 : DOSSIER & MATRICULE */}
           {activeSubTab === 'dossier' && (
             <form onSubmit={handleSaveDossier} className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
@@ -508,7 +505,6 @@ function EspaceDossiersContratsRecrutement({ initialUserId, onSelectUser360 }) {
             </form>
           )}
 
-          {/* SOUS-ONGLET 2 : PIÈCES KYC & VÉRIFICATION */}
           {activeSubTab === 'kyc' && (
             <div className="space-y-6">
               <form onSubmit={handleAddDocument} className="grid grid-cols-1 md:grid-cols-4 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -616,7 +612,6 @@ function EspaceDossiersContratsRecrutement({ initialUserId, onSelectUser360 }) {
             </div>
           )}
 
-          {/* SOUS-ONGLET 3 : CONTRATS */}
           {activeSubTab === 'contrats' && (
             <div className="space-y-6">
               <form onSubmit={handleCreateContrat} className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -722,7 +717,6 @@ function EspaceDossiersContratsRecrutement({ initialUserId, onSelectUser360 }) {
             </div>
           )}
 
-          {/* SOUS-ONGLET 4 : RECRUTEMENT */}
           {activeSubTab === 'recrutement' && (
             <div className="space-y-6">
               <form onSubmit={handleSaveRecrutement} className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -797,7 +791,6 @@ function EspaceDossiersContratsRecrutement({ initialUserId, onSelectUser360 }) {
             </div>
           )}
 
-          {/* SOUS-ONGLET 5 : JOURNAL D'AUDIT */}
           {activeSubTab === 'audit' && (
             <div className="space-y-2">
               {historiques.length === 0 ? (
@@ -837,6 +830,7 @@ export default function AdminDashboard() {
 
   const menuItems = [
     { id: 'reservations', label: 'Missions' },
+    { id: 'commandes', label: 'Commandes' },
     { id: 'abonnements', label: 'Abonnements' },
     { id: 'services', label: 'Services' },
     { id: 'live-gps', label: 'Tour de Contrôle' },
@@ -853,6 +847,7 @@ export default function AdminDashboard() {
   const getTitle = () => {
     switch (tab) {
       case 'reservations': return 'Missions';
+      case 'commandes': return 'Commandes';
       case 'abonnements': return 'Abonnements';
       case 'live-gps': return 'Tour de Contrôle GPS';
       case 'validations': return 'Validations';
@@ -941,6 +936,7 @@ export default function AdminDashboard() {
 
         <div className="bg-white border border-slate-200 rounded-2xl p-2 md:p-4 shadow-sm">
           {tab === 'reservations' && <ReservationsAdmin />}
+          {tab === 'commandes' && <CommandesAdmin />}
           {tab === 'abonnements' && <AbonnementsAdmin />}
           {tab === 'live-gps' && <AdminLiveDispatch />}
           {tab === 'validations' && <ValidationsAdmin />}

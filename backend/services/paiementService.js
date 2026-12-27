@@ -121,7 +121,7 @@ async function ventilerCommande(lignes, frais, total, t) {
     return parts;
 }
 
-async function calculerDu({ commandeId, reservationId, depotMontant, user, t }) {
+async function calculerDu({ commandeId, reservationId, depotMontant, typePaiement, user, t }) {
     if (depotMontant !== undefined && depotMontant !== null && depotMontant !== '') {
         const m = arrondi(depotMontant);
         if (m < PF.DEPOT_MIN) throw new ErreurPaiement(400, `Dépôt minimum : ${PF.DEPOT_MIN} FCFA.`);
@@ -149,16 +149,47 @@ async function calculerDu({ commandeId, reservationId, depotMontant, user, t }) 
             throw new ErreurPaiement(403, 'Cette commande ne vous appartient pas.');
         }
 
-        const lignes = await chargerLignes(Number(commandeId), t);
         const total = arrondi(c.montantTotal);
         const frais = arrondi(c.fraisLivraison);
-        const parts = await ventilerCommande(lignes, frais, total, t);
+        const phase = typePaiement === 'LIVRAISON' ? 'LIVRAISON' : 'COMMANDE';
+
+        if (phase === 'LIVRAISON') {
+            if (c.modeLivraison !== 'kanari') {
+                throw new ErreurPaiement(409, 'Aucun frais de livraison Kanari à régler pour ce mode.');
+            }
+            if (c.statutFraisLivraison !== 'defini' || frais <= 0) {
+                throw new ErreurPaiement(409, 'Les frais de livraison ne sont pas encore définis.', 'FRAIS_A_DEFINIR');
+            }
+            return {
+                typePaiement: 'LIVRAISON',
+                montant: frais,
+                fournisseurId: null,
+                destinataire: null,
+                multiPartenaires: false,
+                tauxCommission: 0,
+                commission: 0,
+                net: 0,
+                parts: [],
+                details: {
+                    articles: [{ nom: `Frais de livraison livreur — commande #${c.id}`, quantite: 1, sousTotal: frais }],
+                    modeLivraison: c.modeLivraison,
+                    statutFraisLivraison: c.statutFraisLivraison,
+                },
+            };
+        }
+
+        const lignes = await chargerLignes(Number(commandeId), t);
+        const baseProduits =
+            c.statutFraisLivraison === 'a_definir' && frais > 0
+                ? Math.max(0, total - frais)
+                : total;
+        const parts = await ventilerCommande(lignes, 0, baseProduits, t);
 
         const commission = parts.length
             ? parts.reduce((s, x) => s + x.commission, 0)
             : c.montantCommissionSnapshot != null
               ? arrondi(c.montantCommissionSnapshot)
-              : arrondi((Math.max(total - frais, 0) * TAUX_BOUTIQUE) / 100);
+              : arrondi((baseProduits * TAUX_BOUTIQUE) / 100);
 
         const multiPartenaires = parts.length > 1;
         const fournisseurId = parts.length === 1 ? parts[0].fournisseurId : c.fournisseurId || null;
@@ -173,13 +204,13 @@ async function calculerDu({ commandeId, reservationId, depotMontant, user, t }) 
 
         return {
             typePaiement: 'COMMANDE',
-            montant: total,
+            montant: baseProduits,
             fournisseurId,
             destinataire,
             multiPartenaires,
             tauxCommission: tauxEffectif,
             commission,
-            net: Math.max(0, total - commission),
+            net: Math.max(0, baseProduits - commission),
             parts,
             details: {
                 articles: lignes.map((l) => ({ nom: l.nom, quantite: l.quantite, sousTotal: l.sousTotal })),
@@ -280,7 +311,7 @@ async function partsDe(p, t) {
                 taux: Number(x.taux)
             }));
     }
-    if (p.fournisseurId && p.typePaiement !== 'COMMISSION') {
+    if (p.fournisseurId && p.typePaiement !== 'COMMISSION' && p.typePaiement !== 'LIVRAISON') {
         return [
             {
                 fournisseurId: p.fournisseurId,
@@ -295,7 +326,14 @@ async function partsDe(p, t) {
 }
 
 async function crediter(p, t) {
-    if (p.typePaiement === 'COMMISSION' || p.typePaiement === 'DEPOT' || p.soldeCredite) return;
+    if (
+        p.typePaiement === 'COMMISSION' ||
+        p.typePaiement === 'DEPOT' ||
+        p.typePaiement === 'LIVRAISON' ||
+        p.soldeCredite
+    ) {
+        return;
+    }
     for (const part of await partsDe(p, t)) {
         let s = await Solde.findOne({
             where: { fournisseurId: part.fournisseurId },
@@ -329,7 +367,14 @@ async function crediter(p, t) {
 }
 
 async function debiterInverseFournisseurs(p, t) {
-    if (!p.soldeCredite || p.typePaiement === 'COMMISSION' || p.typePaiement === 'DEPOT') return;
+    if (
+        !p.soldeCredite ||
+        p.typePaiement === 'COMMISSION' ||
+        p.typePaiement === 'DEPOT' ||
+        p.typePaiement === 'LIVRAISON'
+    ) {
+        return;
+    }
     for (const part of await partsDe(p, t)) {
         const s = await Solde.findOne({
             where: { fournisseurId: part.fournisseurId },
@@ -375,6 +420,8 @@ async function appliquerStatut(p, nouveau, { motif }, t) {
         await crediter(p, t);
         if (p.typePaiement === 'COMMANDE' && p.commandeId) {
             await Commande.update({ statutPaiement: 'paye' }, { where: { id: p.commandeId }, transaction: t });
+        } else if (p.typePaiement === 'LIVRAISON' && p.commandeId && Commande.rawAttributes?.statutPaiementLivraison) {
+            await Commande.update({ statutPaiementLivraison: 'paye' }, { where: { id: p.commandeId }, transaction: t });
         } else if (p.typePaiement === 'MISSION' && p.reservationId) {
             await Reservation.update({ statutPaiement: 'paye' }, { where: { id: p.reservationId }, transaction: t });
         }
@@ -388,7 +435,7 @@ async function appliquerStatut(p, nouveau, { motif }, t) {
     } else if (nouveau === 'rembourse' && ancien === 'valide') {
         if (p.typePaiement === 'DEPOT') {
             await PF.annulerDepot(p, t);
-        } else {
+        } else if (p.typePaiement !== 'LIVRAISON') {
             await debiterInverseFournisseurs(p, t);
             await PF.annulerRistournes(p, t);
             if (p.modePaiement === 'portefeuille') {
@@ -397,6 +444,8 @@ async function appliquerStatut(p, nouveau, { motif }, t) {
         }
         if (p.typePaiement === 'COMMANDE' && p.commandeId) {
             await Commande.update({ statutPaiement: 'rembourse' }, { where: { id: p.commandeId }, transaction: t });
+        } else if (p.typePaiement === 'LIVRAISON' && p.commandeId && Commande.rawAttributes?.statutPaiementLivraison) {
+            await Commande.update({ statutPaiementLivraison: 'rembourse' }, { where: { id: p.commandeId }, transaction: t });
         } else if (p.typePaiement === 'MISSION' && p.reservationId) {
             await Reservation.update({ statutPaiement: 'rembourse' }, { where: { id: p.reservationId }, transaction: t });
         }

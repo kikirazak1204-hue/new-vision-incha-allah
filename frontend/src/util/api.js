@@ -8,7 +8,6 @@ const request = async (endpoint, options = {}) => {
   const url = `${BASE_URL}${endpoint}`;
   const isFormData = options.body instanceof FormData;
 
-  // On s'assure d'inclure Content-Type: application/json si ce n'est pas du FormData
   const headers = {
     ...(!isFormData ? { 'Content-Type': 'application/json' } : {}),
     ...(options.headers || {}),
@@ -25,15 +24,15 @@ const request = async (endpoint, options = {}) => {
   try {
     res = await fetch(url, config);
   } catch (networkError) {
-    // Intercepte le "Failed to fetch" (Serveur arrêté / Render en veille / Pas de réseau)
     console.warn(`⚠️ Serveur injoignable (Cold Start ou coupure réseau) sur : ${url}`);
-    const error = new Error("Le serveur est en train de démarrer ou est inaccessible. Nouvelle tentative en cours...");
+    const error = new Error(
+      'Le serveur est en train de démarrer ou est inaccessible. Nouvelle tentative en cours...'
+    );
     error.status = 503;
     error.isNetworkError = true;
     throw error;
   }
 
-  // Gestion des réponses sans contenu (ex: 204 No Content)
   if (res.status === 204) {
     return null;
   }
@@ -47,7 +46,7 @@ const request = async (endpoint, options = {}) => {
       data = await res.text();
     }
   } catch (parseError) {
-    data = null; // Évite les crashs si le serveur renvoie du JSON malformé
+    data = null;
   }
 
   if (!res.ok) {
@@ -59,7 +58,7 @@ const request = async (endpoint, options = {}) => {
 
     const error = new Error(message);
     error.status = res.status;
-    error.data = data; // Permet de récupérer le détail de l'erreur dans le composant
+    error.data = data;
     throw error;
   }
 
@@ -104,11 +103,10 @@ export const registerFournisseur = async (formData) =>
     body: formData,
   });
 
-// ✨ AJOUTÉ : Permet à MissionDetailsModal de charger la liste déroulante
 export const getFournisseurs = (params = {}) => {
   const query = new URLSearchParams(params).toString();
-  return request(`/api/fournisseurs${query ? `?${query}` : ''}`, { 
-    headers: authHeaders() 
+  return request(`/api/fournisseurs${query ? `?${query}` : ''}`, {
+    headers: authHeaders(),
   });
 };
 
@@ -186,10 +184,13 @@ export const getHistoriquePaiements = () =>
   request('/api/paiements/historique', { headers: authHeaders() });
 
 // ============================================================
-// 🛡️ ADMIN GENERAL & PAIEMENTS ADMIN
+// 🛡️ ADMIN GENERAL, COMMANDES & PAIEMENTS ADMIN
 // ============================================================
+export const getAdminStats = () =>
+  request('/api/admin/stats', { headers: authHeaders() });
+
 export const getAdminFournisseurs = (statut = '') => {
-  const query = statut ? `?statut=${statut}` : '';
+  const query = statut ? `?statut=${encodeURIComponent(statut)}` : '';
   return request(`/api/admin/fournisseurs${query}`, { headers: authHeaders() });
 };
 
@@ -200,6 +201,40 @@ export const updateStatutFournisseur = (id, statut) =>
     body: JSON.stringify({ statut }),
   });
 
+export const getAdminCommandes = (params = {}) => {
+  const query = new URLSearchParams(
+    Object.fromEntries(
+      Object.entries(params).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+    )
+  ).toString();
+  return request(`/api/admin/commandes${query ? `?${query}` : ''}`, {
+    headers: authHeaders(),
+  });
+};
+
+export const getAdminCommande = (id) =>
+  request(`/api/admin/commandes/${id}`, { headers: authHeaders() });
+
+export const adminFixerFraisLivraison = (id, fraisLivraison) =>
+  request(`/api/admin/commandes/${id}/frais-livraison`, {
+    method: 'PATCH',
+    headers: authHeaders(),
+    body: JSON.stringify({ fraisLivraison: Number(fraisLivraison) }),
+  });
+
+export const adminChangerStatutCommande = (id, statut) =>
+  request(`/api/admin/commandes/${id}/statut`, {
+    method: 'PATCH',
+    headers: authHeaders(),
+    body: JSON.stringify({ statut }),
+  });
+
+export const deleteAdminCommande = (id) =>
+  request(`/api/admin/commandes/${id}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+
 export const getAdminPaiements = () =>
   request('/api/admin/paiements', { headers: authHeaders() });
 
@@ -207,12 +242,14 @@ export const validerPaiement = (id) =>
   request(`/api/admin/paiements/${id}`, {
     method: 'PUT',
     headers: authHeaders(),
+    body: JSON.stringify({ statut: 'valide' }),
   });
 
-export const rejeterPaiement = (id) =>
+export const rejeterPaiement = (id, motif = '') =>
   request(`/api/admin/paiements/${id}`, {
     method: 'PUT',
     headers: authHeaders(),
+    body: JSON.stringify({ statut: 'rejete', motif }),
   });
 
 export const getAdminUtilisateurs = () =>
@@ -260,7 +297,6 @@ export const deleteReservation = (id) =>
     headers: authHeaders(),
   });
 
-// ✨ AMÉLIORÉ : Supporte maintenant l'accord téléphonique en option
 export const assignerFournisseur = (id, fournisseurId, accordTelephone = false) =>
   request(`/api/admin/reservations/${id}/assigner`, {
     method: 'PUT',
@@ -280,11 +316,6 @@ export const adminCreerReservation = (payload) =>
     headers: authHeaders(),
     body: JSON.stringify(payload),
   });
-
-// SUPPRIMÉ : validerReservation (appelait PUT /api/admin/reservations/:id/valider,
-// route retirée côté backend). La validation d'une mission passe désormais
-// exclusivement par validerBonIntervention() ci-dessous, ou par le job
-// automatique après 24h côté serveur.
 
 export const refuserReservation = (id, motif = '') =>
   request(`/api/admin/reservations/${id}/refuser`, {
@@ -323,13 +354,6 @@ export const terminerMission = (id) =>
     method: 'PUT',
     headers: authHeaders(),
   });
-
-// NOTE : la validation client d'une mission ne passe plus par
-// /api/missions/:id/valider (route supprimée côté backend pour éviter
-// un double chemin incohérent). Utiliser exclusivement
-// validerBonIntervention(bonId, { note, commentaire }) ci-dessous,
-// qui met à jour la réservation, le bon ET la réputation du fournisseur
-// en une seule opération cohérente.
 
 export const signalerManqueMateriel = (id, descriptionMateriel) =>
   request(`/api/missions/${id}/materiel`, {
@@ -429,7 +453,7 @@ export const resilierAbonnement = (id) => actionAbonnement(id, 'resilier');
 // 🔁 ABONNEMENTS — ADMIN
 // ============================================================
 export const getAdminAbonnements = (statut = '') =>
-  request(`/api/abonnements/admin/liste${statut ? `?statut=${statut}` : ''}`, {
+  request(`/api/abonnements/admin/liste${statut ? `?statut=${encodeURIComponent(statut)}` : ''}`, {
     headers: authHeaders(),
   });
 
@@ -478,9 +502,10 @@ export const adminMarquerAbsence = (reservationId, payload) =>
   });
 
 export const adminCalculerReglement = (id, debut, fin, brut = '') =>
-  request(`/api/abonnements/admin/${id}/reglement?debut=${debut}&fin=${fin}${brut !== '' ? `&brut=${brut}` : ''}`, {
-    headers: authHeaders(),
-  });
+  request(
+    `/api/abonnements/admin/${id}/reglement?debut=${encodeURIComponent(debut)}&fin=${encodeURIComponent(fin)}${brut !== '' ? `&brut=${encodeURIComponent(brut)}` : ''}`,
+    { headers: authHeaders() }
+  );
 
 export const adminEnregistrerReglement = (id, payload) =>
   request(`/api/abonnements/admin/${id}/reglement`, {
@@ -506,16 +531,46 @@ export const validerBonInterventionAdmin = (bonId, { note, commentaire } = {}) =
     body: JSON.stringify({ note, commentaire }),
   });
 
-  export const getBranches = (serviceId = '') =>
-  request(`/api/branches${serviceId ? `?serviceId=${serviceId}` : ''}`);
+// ============================================================
+// 🌿 BRANCHES & SERVICES (ADMIN & PUBLIC)
+// ============================================================
+export const getBranches = (serviceId = '') =>
+  request(`/api/branches${serviceId ? `?serviceId=${encodeURIComponent(serviceId)}` : ''}`);
+
 export const setMesBranches = (brancheIds) =>
-  request('/api/branches/mes', { method: 'PUT', headers: authHeaders(), body: JSON.stringify({ brancheIds }) });
-export const getAdminBranches = () => request('/api/branches/admin/tout', { headers: authHeaders() });
+  request('/api/branches/mes', {
+    method: 'PUT',
+    headers: authHeaders(),
+    body: JSON.stringify({ brancheIds }),
+  });
+
+export const getAdminBranches = () =>
+  request('/api/branches/admin/tout', { headers: authHeaders() });
+
 export const adminCreerService = (p) =>
-  request('/api/branches/admin/service', { method: 'POST', headers: authHeaders(), body: JSON.stringify(p) });
+  request('/api/branches/admin/service', {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify(p),
+  });
+
 export const adminModifierService = (id, p) =>
-  request(`/api/branches/admin/service/${id}`, { method: 'PUT', headers: authHeaders(), body: JSON.stringify(p) });
+  request(`/api/branches/admin/service/${id}`, {
+    method: 'PUT',
+    headers: authHeaders(),
+    body: JSON.stringify(p),
+  });
+
 export const adminCreerBranche = (p) =>
-  request('/api/branches/admin/branche', { method: 'POST', headers: authHeaders(), body: JSON.stringify(p) });
+  request('/api/branches/admin/branche', {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify(p),
+  });
+
 export const adminModifierBranche = (id, p) =>
-  request(`/api/branches/admin/branche/${id}`, { method: 'PUT', headers: authHeaders(), body: JSON.stringify(p) });
+  request(`/api/branches/admin/branche/${id}`, {
+    method: 'PUT',
+    headers: authHeaders(),
+    body: JSON.stringify(p),
+  });

@@ -43,22 +43,27 @@ function normaliserType(type, audioUrl) {
   return 'texte';
 }
 
-async function verifierAccesReservation(reservationId, userId) {
+function isAdminUser(user) {
+  if (!user) return false;
+  return user.role === 'admin' || Boolean(user.roleAdmin || user.habilitationAdmin);
+}
+
+async function verifierAccesReservation(reservationId, user) {
   const resa = await Reservation.findByPk(reservationId, {
     include: [{ model: Fournisseur, as: 'prestataire', attributes: ['id', 'userId'], required: false }]
   });
   if (!resa) return { ok: false, status: 404, message: 'Réservation introuvable.' };
-  const estClient = Number(resa.clientId) === Number(userId);
-  const estPartenaire = Number(resa.prestataire?.userId) === Number(userId);
-  if (!estClient && !estPartenaire) {
+  const estClient = Number(resa.clientId) === Number(user.id);
+  const estPartenaire = Number(resa.prestataire?.userId) === Number(user.id);
+  if (!estClient && !estPartenaire && !isAdminUser(user)) {
     return { ok: false, status: 403, message: 'Accès refusé à cette discussion.' };
   }
   return { ok: true, resa };
 }
 
-async function resoudreCibleMessage({ reservationId, produitId, clientIdBody, userId }) {
+async function resoudreCibleMessage({ reservationId, produitId, clientIdBody, user }) {
   if (reservationId) {
-    const check = await verifierAccesReservation(Number(reservationId), userId);
+    const check = await verifierAccesReservation(Number(reservationId), user);
     if (!check.ok) return check;
     return {
       ok: true,
@@ -78,12 +83,17 @@ async function resoudreCibleMessage({ reservationId, produitId, clientIdBody, us
       return { ok: false, status: 400, message: 'Aucun partenaire associé à ce produit.' };
     }
 
-    const estPartenaire = Number(produit.fournisseur?.userId) === Number(userId);
-    const clientId = estPartenaire ? Number(clientIdBody) : Number(userId);
+    const estPartenaire = Number(produit.fournisseur?.userId) === Number(user.id);
+    const estAdmin = isAdminUser(user);
+    const clientId =
+      estPartenaire || (estAdmin && clientIdBody)
+        ? Number(clientIdBody)
+        : Number(user.id);
+
     if (!clientId) {
       return { ok: false, status: 400, message: 'clientId requis pour répondre.' };
     }
-    if (!estPartenaire && clientId !== Number(userId)) {
+    if (!estPartenaire && !estAdmin && clientId !== Number(user.id)) {
       return { ok: false, status: 403, message: 'Action non autorisée.' };
     }
 
@@ -164,7 +174,7 @@ router.get('/non-lus/:reservationId', protect, async (req, res) => {
     if (!Number.isInteger(reservationId) || reservationId <= 0) {
       return res.status(400).json({ success: false, message: 'ID réservation invalide.' });
     }
-    const check = await verifierAccesReservation(reservationId, req.user.id);
+    const check = await verifierAccesReservation(reservationId, req.user);
     if (!check.ok) return res.status(check.status).json({ success: false, message: check.message });
 
     const count = await Message.count({
@@ -194,9 +204,17 @@ router.get('/produit/:produitId', protect, async (req, res) => {
     if (!produit) return res.status(404).json({ success: false, message: 'Produit introuvable.' });
 
     const estPartenaire = Number(produit.fournisseur?.userId) === Number(req.user.id);
-    const clientId = estPartenaire ? Number(req.query.clientId) : Number(req.user.id);
+    const estAdmin = isAdminUser(req.user);
+    const clientId =
+      estPartenaire || (estAdmin && req.query.clientId)
+        ? Number(req.query.clientId)
+        : Number(req.user.id);
+
     if (!clientId) {
       return res.status(400).json({ success: false, message: 'clientId requis pour le partenaire.' });
+    }
+    if (!estPartenaire && !estAdmin && clientId !== Number(req.user.id)) {
+      return res.status(403).json({ success: false, message: 'Accès refusé à cette discussion.' });
     }
 
     const where = {
@@ -230,7 +248,7 @@ router.get('/:reservationId', protect, async (req, res) => {
     if (!Number.isInteger(reservationId) || reservationId <= 0) {
       return res.status(400).json({ success: false, message: 'ID réservation invalide.' });
     }
-    const check = await verifierAccesReservation(reservationId, req.user.id);
+    const check = await verifierAccesReservation(reservationId, req.user);
     if (!check.ok) return res.status(check.status).json({ success: false, message: check.message });
 
     const messages = await Message.findAll({
@@ -262,7 +280,7 @@ router.post('/audio', protect, uploadAudio.single('audio'), async (req, res) => 
       reservationId: req.body.reservationId,
       produitId: req.body.produitId,
       clientIdBody: req.body.clientId,
-      userId: req.user.id
+      user: req.user
     });
     if (!cible.ok) {
       return res.status(cible.status).json({ success: false, message: cible.message });
@@ -316,7 +334,7 @@ router.post('/', protect, async (req, res) => {
       reservationId,
       produitId,
       clientIdBody,
-      userId: req.user.id
+      user: req.user
     });
     if (!cible.ok) {
       return res.status(cible.status).json({ success: false, message: cible.message });
