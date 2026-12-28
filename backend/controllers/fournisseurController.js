@@ -1,5 +1,20 @@
 const { Fournisseur, User, Service, Produit, Facture, Commande } = require('../models');
 
+const normaliserMethodePaiement = (val) => {
+    if (!val || typeof val !== 'string') return null;
+    const cleaned = val.trim().toLowerCase().replace(/\s+/g, '_');
+    if (!cleaned) return null;
+    if (cleaned === 'my_nita' || cleaned === 'mynita') return 'mynita';
+    if (cleaned === 'z_cash' || cleaned === 'zcash') return 'z_cash';
+    if (cleaned === 'nita') return 'nita';
+    if (cleaned === 'amanata') return 'amanata';
+    if (cleaned === 'airtel' || cleaned === 'airtel_money') return 'airtel_money';
+    if (cleaned === 'moov' || cleaned === 'moov_money') return 'moov_money';
+    if (cleaned === 'orange' || cleaned === 'orange_money') return 'orange_money';
+    if (cleaned === 'cash' || cleaned === 'especes' || cleaned === 'espèces') return 'cash';
+    return cleaned;
+};
+
 // ── Récupérer le fournisseur connecté ────────────────────
 const getFournisseurConnecte = async (req, res) => {
     try {
@@ -104,6 +119,14 @@ const createFournisseur = async (req, res) => {
         let branchesTxt = '';
         try { branchesTxt = JSON.parse(branches || '[]').join(', '); } catch { branchesTxt = ''; }
 
+        const methodeNormalisee = normaliserMethodePaiement(methodePaiement);
+        const numeroNettoye = numeroPaiement && String(numeroPaiement).trim() !== ''
+            ? String(numeroPaiement).trim()
+            : null;
+        const deviseNettoyee = devisePaiement && String(devisePaiement).trim() !== ''
+            ? String(devisePaiement).trim().toUpperCase()
+            : 'FCFA';
+
         const descriptionComplete = [
             description || '',
             typeProfil ? `Profil : ${typeProfil}` : '',
@@ -113,8 +136,8 @@ const createFournisseur = async (req, res) => {
             langues ? `Langues : ${langues}` : '',
             nif ? `NIF : ${nif}` : '',
             rccm ? `RCCM : ${rccm}` : '',
-            methodePaiement
-                ? `Paiement : ${methodePaiement} ${numeroPaiement || ''} (${devisePaiement || 'FCFA'})`
+            methodeNormalisee
+                ? `Paiement : ${methodeNormalisee} ${numeroNettoye || ''} (${deviseNettoyee})`
                 : ''
         ].filter(Boolean).join('\n');
 
@@ -133,6 +156,9 @@ const createFournisseur = async (req, res) => {
             secteur,
             telephone,
             description: descriptionComplete,
+            methodePaiement: methodeNormalisee,
+            numeroPaiement: numeroNettoye,
+            devisePaiement: deviseNettoyee,
             hasTransport: hasTransport === 'true' || hasTransport === true,
             hasMateriel: hasMateriel === 'true' || hasMateriel === true,
             statut: 'EN_ATTENTE',
@@ -218,8 +244,10 @@ const getFournisseursParService = async (req, res) => {
             },
             attributes: [
                 'id', 'nomEntreprise', 'adresse', 'quartier', 'secteur',
-                'telephone', 'description', 'note', 'nombreAvis',
-                'statut', 'hasTransport', 'hasMateriel', 'latitude', 'longitude', 'selfie'
+                'telephone', 'description',
+                'methodePaiement', 'numeroPaiement', 'devisePaiement',
+                'note', 'nombreAvis', 'statut', 'hasTransport', 'hasMateriel',
+                'latitude', 'longitude', 'selfie'
             ],
             include: [
                 {
@@ -287,4 +315,4 @@ module.exports = {
     getFournisseursParService,
     getProduitsByFournisseurId,
     getFournisseurById
-};
+}; 

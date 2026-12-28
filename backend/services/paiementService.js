@@ -23,6 +23,45 @@ function lireTauxPartenaire(fournisseur, fallback = TAUX_BOUTIQUE) {
     return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
+function normaliserMethode(val) {
+    if (!val || typeof val !== 'string') return null;
+    const s = val.trim().toLowerCase().replace(/\s+/g, '_');
+    if (!s) return null;
+    if (s === 'my_nita') return 'mynita';
+    if (s === 'zcash') return 'z_cash';
+    if (s === 'espèces') return 'especes';
+    return s;
+}
+
+function extrairePaiementDepuisDescription(description) {
+    if (!description || typeof description !== 'string') {
+        return { methode: null, numero: null, devise: null };
+    }
+    const match = description.match(/paiement\s*:\s*([^\n\r]+)/i);
+    if (!match) return { methode: null, numero: null, devise: null };
+
+    const ligne = match[1].trim();
+    const deviseMatch = ligne.match(/\(([^)]+)\)\s*$/);
+    const devise = deviseMatch ? deviseMatch[1].trim().toUpperCase() : null;
+    const sansDevise = ligne.replace(/\([^)]+\)\s*$/, '').trim();
+
+    const tokens = sansDevise.split(/\s+/).filter(Boolean);
+    if (!tokens.length) return { methode: null, numero: null, devise };
+
+    let methode = null;
+    let numero = null;
+
+    if (tokens.length >= 2 && tokens[0].toLowerCase() === 'z' && tokens[1].toLowerCase() === 'cash') {
+        methode = 'z_cash';
+        numero = tokens.slice(2).join(' ') || null;
+    } else {
+        methode = normaliserMethode(tokens[0]);
+        numero = tokens.slice(1).join(' ') || null;
+    }
+
+    return { methode, numero, devise };
+}
+
 async function notifierFournisseur(fournisseurId, title, body) {
     if (!fournisseurId) return;
     try {
@@ -39,14 +78,40 @@ async function chargerDestinataireFournisseur(fournisseurId, t) {
     if (!fournisseurId) return null;
     try {
         const f = await Fournisseur.findByPk(fournisseurId, {
-            attributes: ['id', 'telephone', 'codeUnique', 'userId', 'tauxCommission'],
+            attributes: [
+                'id',
+                'nomEntreprise',
+                'telephone',
+                'description',
+                'methodePaiement',
+                'numeroPaiement',
+                'devisePaiement',
+                'codeUnique',
+                'userId',
+                'tauxCommission'
+            ],
             ...(t ? { transaction: t } : {})
         });
         if (!f) return null;
+
+        const depuisDesc = extrairePaiementDepuisDescription(f.description);
+        const methodePaiement = normaliserMethode(f.methodePaiement) || depuisDesc.methode || null;
+        const numeroPaiement =
+            (f.numeroPaiement && String(f.numeroPaiement).trim()) ||
+            depuisDesc.numero ||
+            null;
+        const devisePaiement =
+            (f.devisePaiement && String(f.devisePaiement).trim().toUpperCase()) ||
+            depuisDesc.devise ||
+            'FCFA';
+
         return {
             id: f.id,
-            nom: f.codeUnique ? `Partenaire ${f.codeUnique}` : `Partenaire #${f.id}`,
+            nom: f.nomEntreprise || (f.codeUnique ? `Partenaire ${f.codeUnique}` : `Partenaire #${f.id}`),
             telephone: f.telephone || null,
+            methodePaiement,
+            numeroPaiement,
+            devisePaiement,
             codeUnique: f.codeUnique || null,
             tauxCommission: lireTauxPartenaire(f)
         };

@@ -28,14 +28,38 @@ const MODES_AUTORISES = new Set([
     'airtel_money',
     'amanata',
     'mynita',
+    'nita',
+    'z_cash',
     'virement_bancaire',
     'portefeuille',
 ]);
 
-const normaliserModePaiement = (mode) => {
-    const val = String(mode || 'mobile_money').trim().toLowerCase();
+const LIBELLES_MODE = {
+    nita: 'NITA',
+    z_cash: 'Z CASH',
+    mynita: 'MyNita',
+    amanata: 'Amanata',
+    airtel_money: 'Airtel Money',
+    moov_money: 'Moov Money',
+    orange_money: 'Orange Money',
+    especes: 'Espèces',
+    mobile_money: 'Mobile Money',
+    carte_bancaire: 'Carte bancaire',
+    depot_kanari: 'Dépôt Kanari',
+    virement_bancaire: 'Virement bancaire',
+    portefeuille: 'Portefeuille Kanari',
+};
+
+const normaliserModePaiement = (mode, fallback = null) => {
+    const raw = mode ?? fallback;
+    if (!raw) return null;
+    const val = String(raw).trim().toLowerCase().replace(/\s+/g, '_');
+    if (!val) return null;
     if (val === 'direct_prestataire') return 'especes';
-    return MODES_AUTORISES.has(val) ? val : 'mobile_money';
+    if (val === 'my_nita') return 'mynita';
+    if (val === 'zcash') return 'z_cash';
+    if (val === 'especes' || val === 'espèces') return 'especes';
+    return MODES_AUTORISES.has(val) ? val : val;
 };
 
 const hasAdminAccess = (user) => {
@@ -182,16 +206,27 @@ exports.getAPayer = async (req, res) => {
             }
         }
         const { parts, commission, net, tauxCommission, fournisseurId, destinataire, multiPartenaires, ...visible } = du;
+        const modeCode = normaliserModePaiement(destinataire?.methodePaiement);
+        const destinataireEnrichi = destinataire
+            ? {
+                  ...destinataire,
+                  methodePaiement: modeCode || destinataire.methodePaiement || null,
+                  modeLibelle: modeCode ? (LIBELLES_MODE[modeCode] || modeCode) : null,
+                  numeroPaiement: destinataire.numeroPaiement || null,
+                  devisePaiement: destinataire.devisePaiement || 'FCFA',
+              }
+            : null;
+
         return res.json({
             success: true,
             data: {
                 ...visible,
                 fraisLivraisonEnAttente,
                 statutFraisLivraison: cmd?.statutFraisLivraison || null,
-                destinataire: destinataire || null,
-                partenaire: destinataire || null,
+                destinataire: destinataireEnrichi,
+                partenaire: destinataireEnrichi,
                 multiPartenaires: Boolean(multiPartenaires),
-                devise: 'FCFA',
+                devise: destinataireEnrichi?.devisePaiement || 'FCFA',
             },
         });
     } catch (e) {
@@ -295,7 +330,6 @@ exports.createMobileMoneyPaiement = async (req, res) => {
         const refClean =
             String(referenceClient || '').trim() ||
             `REF-${Date.now()}-${uuidv4().slice(0, 6).toUpperCase()}`;
-        const mode = normaliserModePaiement(modePaiement);
 
         const du = await calculerDu({
             commandeId,
@@ -319,15 +353,33 @@ exports.createMobileMoneyPaiement = async (req, res) => {
             }
         }
 
+        // Source de vérité : moyen enregistré du partenaire (sans inventer) -> sinon choix explicite du client
+        const modePartenaire = normaliserModePaiement(du.destinataire?.methodePaiement);
+        const modeDemande = normaliserModePaiement(modePaiement);
+        const mode = modePartenaire || modeDemande || (du.typePaiement === 'DEPOT' ? 'mobile_money' : null);
+
+        if (!mode) {
+            throw new ErreurPaiement(
+                400,
+                'Aucun moyen de paiement renseigné pour ce partenaire. Veuillez sélectionner un mode ou mettre à jour son profil.'
+            );
+        }
+
         const numCible =
+            du.destinataire?.numeroPaiement ||
             du.destinataire?.telephone ||
             (numeroDestinataire ? String(numeroDestinataire).trim() : null);
+
         const etiquette = du.multiPartenaires
             ? 'Commande multi-partenaires (compte Kanari)'
             : du.destinataire?.nom || (du.typePaiement === 'LIVRAISON' ? 'livreur Kanari' : 'destinataire');
+
+        const libelleMode = LIBELLES_MODE[mode] || mode;
         const messageFinal =
             messageClient?.trim() ||
-            (numCible ? `Paiement vers ${etiquette} (${numCible})` : null);
+            (numCible
+                ? `Paiement ${libelleMode} vers ${etiquette} (${numCible})`
+                : `Paiement ${libelleMode} vers ${etiquette}`);
 
         const paiement = await creerPaiement(
             du,
@@ -348,7 +400,12 @@ exports.createMobileMoneyPaiement = async (req, res) => {
         return res.status(201).json({
             success: true,
             message: "Paiement enregistré et transmis à l'administration pour validation.",
-            data: paiement,
+            data: {
+                ...paiement.toJSON(),
+                modeLibelle: libelleMode,
+                numeroDestinataire: numCible,
+                devise: du.destinataire?.devisePaiement || 'FCFA',
+            },
         });
     } catch (e) {
         if (!t.finished) await t.rollback();
@@ -471,6 +528,7 @@ const resumePaiement = (p) =>
               statut: p.statut,
               transactionId: p.transactionId,
               modePaiement: p.modePaiement,
+              modeLibelle: LIBELLES_MODE[p.modePaiement] || p.modePaiement,
               referenceClient: p.referenceClient,
               motif: p.motif,
               date: p.confirmationDate || p.createdAt,
@@ -644,6 +702,7 @@ exports.getPortefeuilleFournisseur = async (req, res) => {
             taux: Number(part ? part.taux : p.tauxCommission),
             statut: p.statut,
             modePaiement: p.modePaiement,
+            modeLibelle: LIBELLES_MODE[p.modePaiement] || p.modePaiement,
             transactionId: p.transactionId,
             date: p.confirmationDate || p.createdAt,
         });

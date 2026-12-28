@@ -27,6 +27,11 @@ const Fournisseur = sequelize.define('Fournisseur', {
     telephone: { type: DataTypes.STRING, allowNull: true },
     description: { type: DataTypes.TEXT, allowNull: true },
 
+    // Coordonnées de paiement réelles du partenaire (NULL si non renseigné)
+    methodePaiement: { type: DataTypes.STRING(50), allowNull: true, defaultValue: null },
+    numeroPaiement: { type: DataTypes.STRING(50), allowNull: true, defaultValue: null },
+    devisePaiement: { type: DataTypes.STRING(10), allowNull: true, defaultValue: 'FCFA' },
+
     latitude: { type: DataTypes.DOUBLE, allowNull: true },
     longitude: { type: DataTypes.DOUBLE, allowNull: true },
 
