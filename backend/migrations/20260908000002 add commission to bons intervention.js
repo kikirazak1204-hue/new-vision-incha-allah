@@ -9,23 +9,39 @@
 
 module.exports = {
     up: async (queryInterface, Sequelize) => {
-        await queryInterface.addColumn('bons_intervention', 'tauxCommissionApplique', {
-            type: Sequelize.DECIMAL(5, 2),
-            allowNull: true
-        });
-        await queryInterface.addColumn('bons_intervention', 'montantCommission', {
-            type: Sequelize.DECIMAL(10, 2),
-            allowNull: true
-        });
-        await queryInterface.addColumn('bons_intervention', 'montantNet', {
-            type: Sequelize.DECIMAL(10, 2),
-            allowNull: true
-        });
+        const table = await queryInterface.describeTable('bons_intervention');
+
+        if (!table.tauxCommissionApplique) {
+            await queryInterface.addColumn('bons_intervention', 'tauxCommissionApplique', {
+                type: Sequelize.DECIMAL(5, 2),
+                allowNull: true
+            });
+        }
+        if (!table.montantCommission) {
+            await queryInterface.addColumn('bons_intervention', 'montantCommission', {
+                type: Sequelize.DECIMAL(10, 2),
+                allowNull: true
+            });
+        }
+        if (!table.montantNet) {
+            await queryInterface.addColumn('bons_intervention', 'montantNet', {
+                type: Sequelize.DECIMAL(10, 2),
+                allowNull: true
+            });
+        }
     },
 
     down: async (queryInterface) => {
-        await queryInterface.removeColumn('bons_intervention', 'tauxCommissionApplique');
-        await queryInterface.removeColumn('bons_intervention', 'montantCommission');
-        await queryInterface.removeColumn('bons_intervention', 'montantNet');
+        const table = await queryInterface.describeTable('bons_intervention');
+
+        if (table.montantNet) {
+            await queryInterface.removeColumn('bons_intervention', 'montantNet');
+        }
+        if (table.montantCommission) {
+            await queryInterface.removeColumn('bons_intervention', 'montantCommission');
+        }
+        if (table.tauxCommissionApplique) {
+            await queryInterface.removeColumn('bons_intervention', 'tauxCommissionApplique');
+        }
     }
 };

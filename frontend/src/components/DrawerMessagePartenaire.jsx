@@ -54,8 +54,10 @@ export default function DrawerMessagePartenaire({
   const currentUserId = userId ?? user?.id ?? user?._id ?? user?.userId ?? null;
   const currentUserName = user?.nom ?? user?.name ?? user?.prenom ?? 'Vous';
 
-  const produitId = produit?.id ?? produit?._id ?? null;
+  const produitId = produit?.id ?? produit?._id ?? produit?.produitId ?? null;
   const fournisseurUserId = produit?.fournisseur?.userId ?? produit?.fournisseurUserId ?? null;
+
+  const clientIdExterne = clientIdProp ?? interlocuteur?.id ?? interlocuteur?.clientId ?? null;
 
   const isPartnerUser = Boolean(
     user?.role === 'partenaire' ||
@@ -68,11 +70,13 @@ export default function DrawerMessagePartenaire({
       (currentUserId != null &&
         fournisseurUserId != null &&
         String(currentUserId) === String(fournisseurUserId)) ||
-      (clientIdProp != null && String(clientIdProp) !== String(currentUserId))
+      (clientIdExterne != null &&
+        currentUserId != null &&
+        String(clientIdExterne) !== String(currentUserId))
   );
 
   const clientIdCible = isPartnerUser
-    ? Number(clientIdProp ?? interlocuteur?.id ?? interlocuteur?.clientId) || null
+    ? Number(clientIdExterne) || null
     : Number(currentUserId) || null;
 
   const nomInterlocuteur =
@@ -98,6 +102,13 @@ export default function DrawerMessagePartenaire({
   const timerRef = useRef(null);
   const endRef = useRef(null);
   const prevCountRef = useRef(0);
+
+  // Réinitialise l'affichage quand on change de conversation ou de produit
+  useEffect(() => {
+    setMessages([]);
+    setErreur('');
+    prevCountRef.current = 0;
+  }, [reservationId, produitId, clientIdCible]);
 
   const chargerMessages = useCallback(
     async (silencieux = false, signal = null) => {
