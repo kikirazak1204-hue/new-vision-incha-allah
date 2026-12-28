@@ -1,10 +1,73 @@
-const {
-  normaliserModePaiement,
-  estModePaiementValide,
-  formaterModePaiement,
-} = require('../utils/moyensPaiement');
-
 const NUMERO_KANARI_OFFICIEL = '+227 82012508';
+
+const MODES_PAIEMENT_AUTORISES = new Set([
+  'mobile_money',
+  'nita',
+  'mynita',
+  'amanata',
+  'z_cash',
+  'airtel_money',
+  'moov_money',
+  'orange_money',
+  'especes',
+  'carte_bancaire',
+  'virement_bancaire',
+  'portefeuille',
+]);
+
+const LIBELLES_METHODES = {
+  mobile_money: 'Mobile Money',
+  nita: 'NITA',
+  mynita: 'MyNita',
+  amanata: 'AMANATA',
+  z_cash: 'Z CASH',
+  airtel_money: 'Airtel Money',
+  moov_money: 'Moov Money',
+  orange_money: 'Orange Money',
+  especes: 'Espèces',
+  carte_bancaire: 'Carte bancaire',
+  virement_bancaire: 'Virement bancaire',
+  portefeuille: 'Portefeuille Kanari',
+};
+
+function normaliserModePaiement(valeur) {
+  if (!valeur || typeof valeur !== 'string') return '';
+  const cleaned = valeur
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\s-]+/g, '_');
+
+  const alias = {
+    my_nita: 'mynita',
+    zcash: 'z_cash',
+    z_cash: 'z_cash',
+    amana: 'amanata',
+    amanata: 'amanata',
+    amana_money: 'amanata',
+    orange: 'orange_money',
+    airtel: 'airtel_money',
+    moov: 'moov_money',
+    cash: 'especes',
+    espece: 'especes',
+    especes: 'especes',
+    wallet: 'portefeuille',
+  };
+
+  return alias[cleaned] || cleaned;
+}
+
+function estModePaiementValide(valeur) {
+  const code = normaliserModePaiement(valeur);
+  return Boolean(code) && MODES_PAIEMENT_AUTORISES.has(code);
+}
+
+function formaterModePaiement(valeur) {
+  const code = normaliserModePaiement(valeur);
+  if (!code) return 'Non renseigné';
+  return LIBELLES_METHODES[code] || valeur.trim().toUpperCase();
+}
 
 function extraireInfosDepuisDescription(description = '') {
   if (!description || typeof description !== 'string') {
@@ -36,7 +99,10 @@ function extraireInfosDepuisDescription(description = '') {
   return { methodePaiement, numeroPaiement, devisePaiement };
 }
 
-function construireDestinataireFournisseur(fournisseur, { isDepot = false, multiPartenaires = false } = {}) {
+function construireDestinataireFournisseur(
+  fournisseur,
+  { isDepot = false, multiPartenaires = false } = {}
+) {
   if (isDepot) {
     return {
       nom: 'Kanari Service (Compte officiel)',
@@ -66,10 +132,7 @@ function construireDestinataireFournisseur(fournisseur, { isDepot = false, multi
     parsed.numeroPaiement ||
     '';
 
-  const methodeBrute =
-    fournisseur?.methodePaiement ||
-    parsed.methodePaiement ||
-    '';
+  const methodeBrute = fournisseur?.methodePaiement || parsed.methodePaiement || '';
   const methodeNormalisee = normaliserModePaiement(methodeBrute);
   const devise = (
     fournisseur?.devisePaiement ||
@@ -82,10 +145,7 @@ function construireDestinataireFournisseur(fournisseur, { isDepot = false, multi
 
   if (numeroBrut && String(numeroBrut).trim()) {
     return {
-      nom:
-        fournisseur?.nom ||
-        fournisseur?.raisonSociale ||
-        'Partenaire',
+      nom: fournisseur?.nom || fournisseur?.raisonSociale || 'Partenaire',
       numeroPaiement: String(numeroBrut).trim(),
       methodePaiement: methodeNormalisee || '',
       modeLibelle: formaterModePaiement(methodeNormalisee || methodeBrute),
@@ -117,6 +177,11 @@ function validerEtNormaliserMode(modeInput) {
 
 module.exports = {
   NUMERO_KANARI_OFFICIEL,
+  MODES_PAIEMENT_AUTORISES,
+  LIBELLES_METHODES,
+  normaliserModePaiement,
+  estModePaiementValide,
+  formaterModePaiement,
   extraireInfosDepuisDescription,
   construireDestinataireFournisseur,
   validerEtNormaliserMode,
