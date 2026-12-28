@@ -76,6 +76,18 @@ const modesDirectsListe = () => {
     return ['especes'];
 };
 
+const appelerCalculerDu = async (params) => {
+    if (typeof calculerDu === 'function') {
+        return calculerDu(params);
+    }
+    const service = require('../services/paiementService');
+    const fn = service.calculerDu || service.calculerMontantDu;
+    if (typeof fn !== 'function') {
+        throw new Error('calculerDu est introuvable dans services/paiementService.js');
+    }
+    return fn(params);
+};
+
 const hasAdminAccess = (user) => {
     if (!user) return false;
     if (user.role === 'admin') return true;
@@ -200,7 +212,7 @@ exports.getAPayer = async (req, res) => {
             cmd && cmd.modeLivraison === 'kanari' && cmd.statutFraisLivraison === 'a_definir'
         );
 
-        const du = await calculerDu({
+        const du = await appelerCalculerDu({
             commandeId,
             reservationId,
             depotMontant: depot,
@@ -346,7 +358,7 @@ exports.createMobileMoneyPaiement = async (req, res) => {
             String(referenceClient || '').trim() ||
             `REF-${Date.now()}-${uuidv4().slice(0, 6).toUpperCase()}`;
 
-        const du = await calculerDu({
+        const du = await appelerCalculerDu({
             commandeId,
             reservationId,
             depotMontant: depot,
@@ -439,7 +451,7 @@ exports.payerParPortefeuille = async (req, res) => {
 
         await verifierCommandeAvantPaiement(commandeId, t);
 
-        const du = await calculerDu({
+        const du = await appelerCalculerDu({
             commandeId,
             reservationId,
             depotMontant: depot,
