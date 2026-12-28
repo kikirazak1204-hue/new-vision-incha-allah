@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { MOYENS_PAIEMENT } from '../config/moyensPaiement';
@@ -17,7 +17,37 @@ const MODE_LIVRAISON_LABELS = {
     kanari: 'Livraison Kanari',
 };
 
+const LIBELLES_METHODES = {
+    nita: 'NITA',
+    z_cash: 'Z CASH',
+    mynita: 'MyNita',
+    amanata: 'Amanata',
+    airtel_money: 'Airtel Money',
+    moov_money: 'Moov Money',
+    orange_money: 'Orange Money',
+    especes: 'Espèces',
+    mobile_money: 'Mobile Money',
+    carte_bancaire: 'Carte bancaire',
+    virement_bancaire: 'Virement bancaire',
+    portefeuille: 'Portefeuille Kanari',
+};
+
 const formatFCFA = (n) => `${Number(n || 0).toLocaleString('fr-FR')} FCFA`;
+
+const normaliserMethode = (val) => {
+    if (!val || typeof val !== 'string') return '';
+    const s = val.trim().toLowerCase().replace(/\s+/g, '_');
+    if (s === 'my_nita') return 'mynita';
+    if (s === 'zcash') return 'z_cash';
+    if (s === 'espèces') return 'especes';
+    return s;
+};
+
+const formaterMethode = (val) => {
+    const code = normaliserMethode(val);
+    if (!code) return 'Non renseigné';
+    return LIBELLES_METHODES[code] || val.trim();
+};
 
 const lireToken = () =>
     localStorage.getItem('token') ||
@@ -59,6 +89,9 @@ const extraireDestinataire = ({ isDepot, du, trancheActive, reservation }) => {
         return {
             numero: NUMERO_KANARI_OFFICIEL,
             nom: 'Kanari Service (Compte officiel)',
+            methode: 'mobile_money',
+            methodeLibelle: 'Mobile Money / Dépôt Kanari',
+            devise: 'FCFA',
             source: 'plateforme',
         };
     }
@@ -67,14 +100,18 @@ const extraireDestinataire = ({ isDepot, du, trancheActive, reservation }) => {
         return {
             numero: NUMERO_KANARI_OFFICIEL,
             nom: 'Kanari Service (Commande multi-partenaires)',
+            methode: 'mobile_money',
+            methodeLibelle: 'Compte central Kanari',
+            devise: du?.devise || 'FCFA',
             source: 'multi',
         };
     }
 
     const candidats = [
+        { obj: du?.destinataire, label: 'partenaire' },
+        { obj: du?.partenaire, label: 'partenaire' },
         { obj: trancheActive, label: 'tranche' },
         { obj: du, label: 'dossier' },
-        { obj: du?.partenaire, label: 'partenaire' },
         { obj: du?.prestataire, label: 'prestataire' },
         { obj: du?.fournisseur, label: 'fournisseur' },
         { obj: du?.vendeur, label: 'vendeur' },
@@ -89,6 +126,7 @@ const extraireDestinataire = ({ isDepot, du, trancheActive, reservation }) => {
     for (const { obj, label } of candidats) {
         if (!obj || typeof obj !== 'object') continue;
         const numero =
+            obj.numeroPaiement ||
             obj.numeroReception ||
             obj.numeroMobileMoney ||
             obj.telephoneMobileMoney ||
@@ -97,6 +135,19 @@ const extraireDestinataire = ({ isDepot, du, trancheActive, reservation }) => {
             obj.telephone ||
             obj.phone ||
             obj.tel;
+
+        const methodeBrute =
+            obj.methodePaiement ||
+            obj.modePaiement ||
+            du?.destinataire?.methodePaiement ||
+            '';
+        const methode = normaliserMethode(methodeBrute);
+        const devise =
+            obj.devisePaiement ||
+            obj.devise ||
+            du?.devisePaiement ||
+            du?.devise ||
+            'FCFA';
 
         if (numero && String(numero).trim()) {
             const nom =
@@ -112,14 +163,21 @@ const extraireDestinataire = ({ isDepot, du, trancheActive, reservation }) => {
             return {
                 numero: String(numero).trim(),
                 nom: String(nom).trim(),
+                methode,
+                methodeLibelle: obj.modeLibelle || formaterMethode(methode),
+                devise: String(devise).trim().toUpperCase() || 'FCFA',
                 source: label,
             };
         }
     }
 
+    const methodeFallback = normaliserMethode(du?.destinataire?.methodePaiement || '');
     return {
         numero: NUMERO_KANARI_OFFICIEL,
-        nom: 'Kanari Service (Secours)',
+        nom: 'Kanari Service (Secours — numéro partenaire non renseigné)',
+        methode: methodeFallback,
+        methodeLibelle: methodeFallback ? formaterMethode(methodeFallback) : 'Non renseigné',
+        devise: du?.devisePaiement || du?.devise || 'FCFA',
         source: 'fallback',
     };
 };
@@ -313,6 +371,11 @@ export default function PaiementPage() {
                 const dossier = data?.data || null;
                 setDu(dossier);
 
+                const methodeDest = normaliserMethode(dossier?.destinataire?.methodePaiement || '');
+                if (methodeDest) {
+                    setMoyenId(methodeDest);
+                }
+
                 const tranches = dossier?.tranches || dossier?.echeances || [];
                 const prochaine = tranches.find(
                     (t) => !['payee', 'valide', 'payée'].includes(String(t.statut || '').toLowerCase())
@@ -500,19 +563,22 @@ export default function PaiementPage() {
         setIsProcessing(true);
         try {
             const user = lireUser();
+            const modeEffectif = destinataire.methode || moyenId || 'mobile_money';
             const payload = {
                 ...cible.body,
                 ...(trancheId ? { trancheId } : {}),
                 telephone: telephone.trim(),
                 nom: (nomPayer || user.nom || 'Client').trim(),
-                modePaiement: moyenId || 'mobile_money',
+                modePaiement: modeEffectif,
                 referenceClient: referenceTx.trim(),
                 numeroDestinataire,
                 messageClient:
                     reservation?.reservationDetails?.notes ||
                     (estMultiPartenaires
                         ? `Paiement commande multi-partenaires via compte Kanari (${numeroDestinataire})`
-                        : `Paiement direct vers ${destinataire.nom} (${numeroDestinataire})`),
+                        : destinataire.source === 'fallback'
+                          ? `Paiement secours vers compte Kanari (${numeroDestinataire}) — numéro partenaire non renseigné`
+                          : `Paiement ${destinataire.methodeLibelle} vers ${destinataire.nom} (${numeroDestinataire})`),
             };
 
             const { data } = await api.post('/api/paiements/mobile-money', payload);
@@ -524,7 +590,9 @@ export default function PaiementPage() {
                         ? 'Dépôt enregistré ! Il sera ajouté à votre portefeuille après vérification par Kanari.'
                         : estMultiPartenaires
                             ? `Paiement multi-partenaires envoyé vers le compte Kanari (${numeroDestinataire}). Le code de remise sera débloqué après validation.`
-                            : `Paiement envoyé vers ${destinataire.nom} (${numeroDestinataire}). Le code de remise sera débloqué après validation.`
+                            : destinataire.source === 'fallback'
+                              ? `Paiement envoyé vers le compte secours Kanari (${numeroDestinataire}). Le code de remise sera débloqué après validation.`
+                              : `Paiement envoyé vers ${destinataire.nom} (${numeroDestinataire}). Le code de remise sera débloqué après validation.`
                 );
                 setTimeout(terminer, 1800);
             } else {
@@ -557,423 +625,314 @@ export default function PaiementPage() {
         );
     }
 
-    const services = reservation?.services || [];
-    const reservationDetails = reservation?.reservationDetails || {};
-
-    return (
-        <div className="min-h-screen bg-[#070b12] text-slate-100 font-sans p-4 md:p-8 pb-32">
-            <div className="max-w-5xl mx-auto">
-                <div className="mb-8">
+    if (etat === 'erreur') {
+        return (
+            <div className="min-h-screen bg-[#070b12] text-slate-100 flex items-center justify-center p-6">
+                <div className="max-w-md w-full bg-[#0d131f] border border-rose-500/30 rounded-3xl p-8 text-center space-y-5">
+                    <div className="text-4xl">⚠️</div>
+                    <h1 className="text-xl font-black text-white">Paiement indisponible</h1>
+                    <p className="text-sm text-slate-300">{etatMsg}</p>
                     <button
                         type="button"
-                        onClick={() => navigate(-1)}
-                        className="text-xs font-bold text-slate-400 hover:text-white transition mb-3 inline-block"
+                        onClick={() => navigate('/panier')}
+                        className="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 font-bold text-white cursor-pointer"
                     >
-                        ← Retour
+                        Retour au panier
                     </button>
-                    <div className="flex flex-wrap items-center gap-3">
-                        <h1 className="text-3xl md:text-4xl font-black tracking-tight text-white">
-                            Finalisation & Paiement
-                        </h1>
-                        <span
-                            className={`px-3 py-1 rounded-full text-[11px] font-bold border ${
-                                cleanDepot
-                                    ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
-                                    : estMultiPartenaires
-                                        ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-                                        : estPaiementPartenaire
-                                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                                            : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                            }`}
-                        >
+                </div>
+            </div>
+        );
+    }
+
+    return (
+        <div className="min-h-screen bg-[#070b12] text-slate-100 py-8 px-4 sm:px-6 lg:px-8">
+            <div className="max-w-4xl mx-auto space-y-6">
+                <div className="bg-[#0d131f] border border-slate-800/80 rounded-3xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                    <div>
+                        <p className="text-xs uppercase tracking-widest text-amber-400 font-bold">
+                            Kanari Service • Règlement sécurisé
+                        </p>
+                        <h1 className="text-2xl sm:text-3xl font-black text-white mt-1">
                             {cleanDepot
-                                ? 'Dépôt portefeuille'
+                                ? 'Recharger mon portefeuille'
                                 : estMultiPartenaires
-                                    ? 'Commande multi-partenaires'
-                                    : estPaiementPartenaire
-                                        ? 'Paiement direct partenaire'
-                                        : 'Compte de secours'}
-                        </span>
+                                  ? 'Paiement commande multi-partenaires'
+                                  : `Paiement — ${destinataire.nom}`}
+                        </h1>
+                        {modeLivraisonActif && (
+                            <p className="text-xs text-slate-400 mt-1">
+                                Mode de livraison : {MODE_LIVRAISON_LABELS[modeLivraisonActif] || modeLivraisonActif}
+                            </p>
+                        )}
                     </div>
-                    <p className="text-slate-400 mt-1 text-sm">
-                        {etat === 'choix_mode'
-                            ? 'Choisissez comment vous réglerez cette mission.'
-                            : etat === 'frais_a_definir'
-                                ? 'Les frais de livraison Kanari sont en cours de définition avant le règlement final.'
-                                : cleanDepot
-                                    ? 'Déposez le montant sur le compte officiel Kanari puis renseignez votre référence.'
-                                    : estMultiPartenaires
-                                        ? `Cette commande regroupe plusieurs partenaires : réglez via le compte officiel Kanari (${numeroDestinataire}), qui répartira les parts.`
-                                        : `Envoyez le règlement directement à ${destinataire.nom} (${numeroDestinataire}), puis confirmez avec votre référence.`}
-                    </p>
+                    <div className="text-left sm:text-right">
+                        <p className="text-xs text-slate-400">Montant à régler</p>
+                        <p className="text-2xl sm:text-3xl font-black text-amber-400">{totalAffichage}</p>
+                    </div>
                 </div>
 
-                {cleanCommandeId && paiementValide && codeConfirmation && (
-                    <div className="mb-6 rounded-2xl border border-amber-400/50 bg-amber-500/10 px-5 py-4 flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                            <p className="text-[11px] font-black uppercase tracking-wider text-amber-300">
-                                Commande #{cleanCommandeId} — Paiement validé • Code de remise à 6 chiffres
-                            </p>
-                            <p className="text-2xl font-mono font-black tracking-[0.3em] text-yellow-300 mt-1">
-                                {codeConfirmation}
-                            </p>
-                            <p className="text-xs text-slate-300 mt-1">
-                                Ne communiquez ce code qu&apos;au moment de la réception de vos articles.
-                            </p>
-                        </div>
-                        <button
-                            type="button"
-                            onClick={copierCodeConfirmation}
-                            className="px-4 py-2 rounded-xl bg-amber-400 text-[#070b12] text-xs font-black hover:bg-amber-300 transition"
-                        >
-                            {copieCodeOk ? 'Code copié ✓' : 'Copier le code'}
-                        </button>
+                {errorMsg && (
+                    <div className="bg-rose-500/15 border border-rose-500/40 text-rose-200 px-5 py-4 rounded-2xl text-sm font-medium">
+                        {errorMsg}
                     </div>
                 )}
 
                 {successMsg && (
-                    <div className="mb-6 rounded-2xl border border-emerald-500/40 bg-emerald-950/50 px-5 py-4 text-sm font-semibold text-emerald-200">
+                    <div className="bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 px-5 py-4 rounded-2xl text-sm font-medium">
                         {successMsg}
                     </div>
                 )}
 
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                    <div className="lg:col-span-2 bg-[#0f1523] border border-slate-800/80 p-6 md:p-8 rounded-3xl shadow-xl">
-                        {['deja', 'attente', 'direct', 'erreur', 'frais_a_definir'].includes(etat) ? (
-                            <div className="py-10 text-center space-y-5">
-                                <p className="text-base font-bold text-white">
-                                    {etat === 'deja' && 'Ce dossier est déjà réglé avec succès.'}
-                                    {etat === 'attente' &&
-                                        'Votre paiement est en cours de vérification. Le code de remise à 6 chiffres sera disponible dès validation.'}
-                                    {etat === 'direct' && 'Règlement direct avec le prestataire sélectionné.'}
-                                    {etat === 'frais_a_definir' &&
-                                        (etatMsg ||
-                                            'Les frais de livraison Kanari ne sont pas encore définis pour cette commande.')}
-                                    {etat === 'erreur' && (etatMsg || 'Une erreur est survenue.')}
-                                </p>
-                                <div className="flex flex-wrap items-center justify-center gap-3">
-                                    {etat === 'frais_a_definir' && (
-                                        <button
-                                            type="button"
-                                            onClick={() => navigate('/boutique')}
-                                            className="px-6 py-3 bg-amber-400 hover:bg-amber-300 text-[#070b12] rounded-xl text-xs font-black transition"
-                                        >
-                                            Retour à la boutique
-                                        </button>
-                                    )}
+                {etat === 'choix_mode' && (
+                    <div className="bg-[#0d131f] border border-slate-800/80 rounded-3xl p-6 sm:p-8 space-y-5">
+                        <h2 className="text-lg font-bold text-white">{etatMsg || 'Choisir un mode de règlement'}</h2>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <OptionCard
+                                actif={mode === 'mobile_money'}
+                                onClick={() => setMode('mobile_money')}
+                                icone="📱"
+                                titre="Paiement en ligne / Mobile Money"
+                                texte="Réglage après validation du bon d’intervention."
+                                couleur="bg-indigo-500/20 text-indigo-300"
+                            />
+                            <OptionCard
+                                actif={mode === 'direct_prestataire'}
+                                onClick={() => setMode('direct_prestataire')}
+                                icone="🤝"
+                                titre="Direct au prestataire"
+                                texte="Règlement direct à la fin de l’intervention."
+                                couleur="bg-amber-500/20 text-amber-300"
+                            />
+                        </div>
+                        <button
+                            type="button"
+                            disabled={isProcessing}
+                            onClick={enregistrerChoix}
+                            className="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 font-bold text-white cursor-pointer"
+                        >
+                            {isProcessing ? 'Enregistrement...' : 'Confirmer ce choix'}
+                        </button>
+                    </div>
+                )}
+
+                {etat === 'frais_a_definir' && (
+                    <div className="bg-[#0d131f] border border-amber-500/30 rounded-3xl p-6 sm:p-8 space-y-4">
+                        <h2 className="text-lg font-bold text-amber-300">Frais de livraison en attente</h2>
+                        <p className="text-sm text-slate-300">{etatMsg}</p>
+                        <button
+                            type="button"
+                            onClick={terminer}
+                            className="px-5 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 font-bold text-white cursor-pointer"
+                        >
+                            Retour au tableau de bord
+                        </button>
+                    </div>
+                )}
+
+                {etat === 'attente' && (
+                    <div className="bg-[#0d131f] border border-amber-500/30 rounded-3xl p-6 sm:p-8 space-y-4">
+                        <h2 className="text-lg font-bold text-amber-300">Paiement en cours de vérification</h2>
+                        <p className="text-sm text-slate-300">
+                            Votre référence a été transmise à l’administration Kanari. Le code de remise sera débloqué après validation.
+                        </p>
+                        <button
+                            type="button"
+                            onClick={terminer}
+                            className="px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-500 font-bold text-white cursor-pointer"
+                        >
+                            Voir mon espace
+                        </button>
+                    </div>
+                )}
+
+                {(etat === 'deja' || paiementValide) && (
+                    <div className="bg-[#0d131f] border border-emerald-500/30 rounded-3xl p-6 sm:p-8 space-y-4">
+                        <h2 className="text-lg font-bold text-emerald-300">Paiement validé</h2>
+                        {codeConfirmation && (
+                            <div className="flex items-center justify-between gap-3 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl px-4 py-3">
+                                <span className="font-mono text-lg font-black text-white">{codeConfirmation}</span>
+                                <button
+                                    type="button"
+                                    onClick={copierCodeConfirmation}
+                                    className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold cursor-pointer"
+                                >
+                                    {copieCodeOk ? 'Copié' : 'Copier'}
+                                </button>
+                            </div>
+                        )}
+                        <button
+                            type="button"
+                            onClick={terminer}
+                            className="px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 font-bold text-white cursor-pointer"
+                        >
+                            Continuer
+                        </button>
+                    </div>
+                )}
+
+                {etat === 'payer' && (
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                        <div className="lg:col-span-2 bg-[#0d131f] border border-slate-800/80 rounded-3xl p-6 sm:p-8 space-y-6">
+                            <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-5 space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <p className="text-xs uppercase tracking-wider text-slate-400">
+                                            Destinataire réel du transfert
+                                        </p>
+                                        <p className="text-base font-bold text-white mt-0.5">{destinataire.nom}</p>
+                                    </div>
+                                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                        {destinataire.methodeLibelle} • {destinataire.devise}
+                                    </span>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-3 pt-1">
+                                    <span className="font-mono text-lg font-black text-amber-400">
+                                        {numeroDestinataire}
+                                    </span>
                                     <button
                                         type="button"
-                                        onClick={terminer}
-                                        className="px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black transition"
+                                        onClick={copierNumeroDestinataire}
+                                        className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white cursor-pointer"
                                     >
-                                        Retour au tableau de bord
+                                        {copieOk ? 'Copié !' : 'Copier le numéro'}
                                     </button>
                                 </div>
+
+                                {destinataire.source === 'fallback' && (
+                                    <p className="text-xs text-amber-300/90">
+                                        Numéro partenaire non renseigné en base : transfert dirigé vers le compte secours Kanari.
+                                    </p>
+                                )}
+                                {estMultiPartenaires && (
+                                    <p className="text-xs text-indigo-300">
+                                        Commande multi-partenaires : règlement centralisé sur le compte Kanari puis ventilé.
+                                    </p>
+                                )}
+                                {estPaiementPartenaire && !destinataire.methode && (
+                                    <p className="text-xs text-slate-400">
+                                        Méthode partenaire non renseignée : sélectionnez le moyen utilisé ci-dessous.
+                                    </p>
+                                )}
                             </div>
-                        ) : etat === 'choix_mode' ? (
+
+                            {!destinataire.methode && (
+                                <div className="space-y-2">
+                                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
+                                        Moyen de paiement utilisé
+                                    </label>
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                        {moyensDisponibles.map((m) => (
+                                            <button
+                                                key={m.id}
+                                                type="button"
+                                                onClick={() => setMoyenId(m.id)}
+                                                className={`p-3 rounded-xl border text-left text-xs font-bold cursor-pointer transition ${
+                                                    moyenId === m.id
+                                                        ? 'bg-indigo-600/25 border-indigo-500 text-white'
+                                                        : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                                                }`}
+                                            >
+                                                <span className="mr-1.5">{m.icone}</span>
+                                                {m.nom}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-400 mb-1.5">
+                                        Votre numéro d’envoi
+                                    </label>
+                                    <input
+                                        type="tel"
+                                        value={telephone}
+                                        onChange={(e) => setTelephone(e.target.value)}
+                                        placeholder="Ex. +227 90 00 00 00"
+                                        className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white text-sm focus:outline-none focus:border-indigo-500"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-400 mb-1.5">
+                                        Nom de l’expéditeur
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={nomPayer}
+                                        onChange={(e) => setNomPayer(e.target.value)}
+                                        placeholder="Votre nom complet"
+                                        className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white text-sm focus:outline-none focus:border-indigo-500"
+                                    />
+                                </div>
+                            </div>
+
                             <div>
-                                <h2 className="text-xl font-bold mb-2 text-white">Mode de règlement de la mission</h2>
-                                <p className="text-xs text-slate-400 mb-6 leading-relaxed">
-                                    Le montant final sera fixé après validation du bon d’intervention.
-                                </p>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                    <OptionCard
-                                        actif={mode === 'mobile_money'}
-                                        onClick={() => setMode('mobile_money')}
-                                        icone="📱"
-                                        couleur="bg-amber-500/15 text-amber-400 border border-amber-500/30"
-                                        titre="Paiement Mobile Money"
-                                        texte="Transfert direct après validation du bon"
-                                    />
-                                    <OptionCard
-                                        actif={mode === 'direct_prestataire'}
-                                        onClick={() => setMode('direct_prestataire')}
-                                        icone="🤝"
-                                        couleur="bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-                                        titre="Paiement sur place / Espèces"
-                                        texte="Règlement direct auprès du prestataire"
-                                    />
-                                </div>
-                                {errorMsg && (
-                                    <div className="mt-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold">
-                                        {errorMsg}
-                                    </div>
-                                )}
-                                <button
-                                    type="button"
-                                    onClick={enregistrerChoix}
-                                    disabled={isProcessing}
-                                    className="w-full mt-8 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white py-4 rounded-2xl font-black text-base transition-all disabled:opacity-50"
-                                >
-                                    {isProcessing ? 'Enregistrement...' : 'Confirmer mon choix'}
-                                </button>
+                                <label className="block text-xs font-bold text-slate-400 mb-1.5">
+                                    Référence SMS / ID de transaction
+                                </label>
+                                <input
+                                    type="text"
+                                    value={referenceTx}
+                                    onChange={(e) => setReferenceTx(e.target.value)}
+                                    placeholder="Ex. TX-123456 ou référence NITA / Z CASH"
+                                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white text-sm focus:outline-none focus:border-indigo-500"
+                                />
                             </div>
-                        ) : (
-                            <>
-                                {tranches.length > 0 && (
-                                    <div className="mb-6 rounded-2xl border border-indigo-500/30 bg-indigo-950/30 p-4">
-                                        <p className="text-xs font-bold uppercase tracking-wider text-indigo-300 mb-3">
-                                            Paiement par tranche
-                                        </p>
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                                            {tranches.map((tr, idx) => {
-                                                const payee = ['payee', 'valide', 'payée'].includes(
-                                                    String(tr.statut || '').toLowerCase()
-                                                );
-                                                const active = tr.id === trancheId;
-                                                return (
-                                                    <button
-                                                        key={tr.id ?? idx}
-                                                        type="button"
-                                                        disabled={payee}
-                                                        onClick={() => setTrancheId(tr.id)}
-                                                        className={`p-3 rounded-xl border text-left transition ${
-                                                            payee
-                                                                ? 'border-emerald-500/30 bg-emerald-950/20 text-emerald-300 opacity-75 cursor-not-allowed'
-                                                                : active
-                                                                    ? 'border-indigo-400 bg-indigo-600/25 text-white'
-                                                                    : 'border-slate-700 bg-[#070b12] text-slate-300 hover:border-slate-500'
-                                                        }`}
-                                                    >
-                                                        <div className="flex items-center justify-between text-xs font-bold">
-                                                            <span>{tr.label || `Tranche ${idx + 1}`}</span>
-                                                            <span>{payee ? 'Payée' : formatFCFA(tr.montant)}</span>
-                                                        </div>
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-                                )}
 
-                                {portefeuilleSuffisant && (
-                                    <div className="mb-6 p-4 rounded-2xl bg-indigo-950/50 border border-indigo-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                                        <div>
-                                            <p className="text-xs font-bold text-indigo-300 uppercase tracking-wider mb-1">
-                                                Votre portefeuille Kanari
-                                            </p>
-                                            <p className="text-sm text-slate-200">
-                                                Disponible :{' '}
-                                                <span className="font-black text-yellow-400">
-                                                    {formatFCFA(portefeuille.disponible)}
-                                                </span>{' '}
-                                                — paiement immédiat.
-                                            </p>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={payerAvecPortefeuille}
-                                            disabled={isProcessing}
-                                            className="px-5 py-3 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-md transition"
-                                        >
-                                            Payer avec mon portefeuille
-                                        </button>
-                                    </div>
-                                )}
+                            <button
+                                type="button"
+                                disabled={isProcessing}
+                                onClick={payer}
+                                className="w-full py-4 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 disabled:opacity-50 font-black text-slate-950 text-sm cursor-pointer shadow-lg shadow-amber-500/20"
+                            >
+                                {isProcessing ? 'Envoi en cours...' : `Confirmer le paiement (${totalAffichage})`}
+                            </button>
+                        </div>
 
-                                <div className="mb-6 p-5 rounded-2xl bg-amber-500/10 border border-amber-400/40 space-y-2">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <span className="text-xs font-black uppercase tracking-wider text-amber-300">
-                                            {cleanDepot
-                                                ? 'Numéro de dépôt Kanari'
-                                                : estMultiPartenaires
-                                                    ? 'Compte central Kanari (multi-partenaires)'
-                                                    : `Numéro de réception — ${destinataire.nom}`}
+                        <div className="bg-[#0d131f] border border-slate-800/80 rounded-3xl p-6 space-y-4 h-fit">
+                            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400">
+                                Portefeuille &amp; Récapitulatif
+                            </h2>
+                            <div className="space-y-2 text-sm">
+                                <div className="flex justify-between">
+                                    <span className="text-slate-400">Méthode cible</span>
+                                    <span className="font-semibold text-white">{destinataire.methodeLibelle}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-slate-400">Devise</span>
+                                    <span className="font-semibold text-white">{destinataire.devise}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-slate-400">Opérateurs Kanari</span>
+                                    <span className="font-semibold text-slate-200">{OPERATEURS_KANARI.join(', ')}</span>
+                                </div>
+                            </div>
+
+                            {!cleanDepot && portefeuille && (
+                                <div className="pt-3 border-t border-slate-800 space-y-3">
+                                    <div className="flex justify-between text-sm">
+                                        <span className="text-slate-400">Solde disponible</span>
+                                        <span className="font-bold text-emerald-400">
+                                            {formatFCFA(portefeuille.disponible)}
                                         </span>
-                                        <button
-                                            type="button"
-                                            onClick={copierNumeroDestinataire}
-                                            className="px-3 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 text-xs font-bold transition"
-                                        >
-                                            {copieOk ? 'Numéro copié' : 'Copier le numéro'}
-                                        </button>
                                     </div>
-                                    <p className="text-2xl font-black text-yellow-300 tracking-wide">
-                                        {numeroDestinataire}
-                                    </p>
-                                    <p className="text-xs text-slate-300">
-                                        Réseaux compatibles : <strong>{OPERATEURS_KANARI.join(' • ')}</strong>. Envoyez le montant exact à ce numéro avant de valider.
-                                    </p>
-                                </div>
-
-                                <h2 className="text-xl font-bold mb-2 text-white">
-                                    {cleanDepot
-                                        ? 'Déposer de l’argent sur mon portefeuille'
-                                        : 'Choisissez votre moyen de paiement'}
-                                </h2>
-                                <p className="text-xs text-slate-400 mb-6 leading-relaxed">
-                                    Effectuez le transfert vers <strong>{numeroDestinataire}</strong>, puis saisissez votre numéro et la référence de transaction.
-                                </p>
-
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                    {moyensDisponibles.map((m) => (
-                                        <OptionCard
-                                            key={m.id}
-                                            actif={moyenId === m.id}
-                                            onClick={() => setMoyenId(m.id)}
-                                            icone={m.icone}
-                                            couleur={m.couleur}
-                                            titre={m.nom}
-                                            texte={`${m.description ? `${m.description} — ` : ''}Destinataire : ${numeroDestinataire}`}
-                                        />
-                                    ))}
-                                </div>
-
-                                <div className="mt-6 space-y-4">
-                                    <div>
-                                        <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-                                            Nom de l’expéditeur
-                                        </label>
-                                        <input
-                                            type="text"
-                                            placeholder="Ex: Moussa Ibrahim"
-                                            value={nomPayer}
-                                            onChange={(e) => setNomPayer(e.target.value)}
-                                            className="w-full bg-[#070b12] border border-slate-700/80 rounded-xl px-4 py-3.5 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition text-sm"
-                                        />
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-                                            Votre numéro de téléphone (expéditeur) *
-                                        </label>
-                                        <input
-                                            type="tel"
-                                            placeholder="Ex: +227 90 00 00 00"
-                                            value={telephone}
-                                            onChange={(e) => setTelephone(e.target.value)}
-                                            className="w-full bg-[#070b12] border border-slate-700/80 rounded-xl px-4 py-3.5 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition text-sm"
-                                        />
-                                    </div>
-
-                                    <div>
-                                        <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-                                            Référence de la transaction (SMS ou reçu) *
-                                        </label>
-                                        <input
-                                            type="text"
-                                            placeholder="Ex: MP261212.1234.A12345"
-                                            value={referenceTx}
-                                            onChange={(e) => setReferenceTx(e.target.value)}
-                                            className="w-full bg-[#070b12] border border-slate-700/80 rounded-xl px-4 py-3.5 text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition text-sm"
-                                        />
-                                        <p className="text-[11px] text-slate-500 mt-1.5">
-                                            Obligatoire : la référence sert à vérifier le transfert vers {destinataire.nom} ({numeroDestinataire}).
-                                        </p>
-                                    </div>
-                                </div>
-
-                                {errorMsg && (
-                                    <div className="mt-5 p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold">
-                                        {errorMsg}
-                                    </div>
-                                )}
-
-                                <button
-                                    type="button"
-                                    onClick={payer}
-                                    disabled={isProcessing}
-                                    className="w-full mt-6 bg-gradient-to-r from-indigo-600 via-blue-600 to-indigo-700 hover:from-indigo-500 hover:to-blue-500 text-white py-4 rounded-2xl font-black text-base md:text-lg transition-all shadow-xl shadow-indigo-950/80 disabled:opacity-50 active:scale-95 flex items-center justify-center gap-2"
-                                >
-                                    {isProcessing ? (
-                                        <>
-                                            <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                                            <span>Envoi en cours...</span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <span>Valider et Payer ({totalAffichage})</span>
-                                            <span>→</span>
-                                        </>
-                                    )}
-                                </button>
-                            </>
-                        )}
-                    </div>
-
-                    <div className="lg:col-span-1 space-y-6">
-                        <div className="bg-[#0f1523] border border-slate-800/80 p-6 rounded-3xl shadow-xl sticky top-8 space-y-6">
-                            <div className="bg-gradient-to-br from-indigo-600/15 via-blue-600/10 to-indigo-900/20 border border-indigo-500/30 p-5 rounded-2xl text-center shadow-lg">
-                                <span className="text-xs text-indigo-300 font-bold uppercase tracking-widest block mb-1">
-                                    Total à régler
-                                </span>
-                                <span className="text-3xl font-black text-yellow-400 tracking-tight block drop-shadow">
-                                    {totalAffichage}
-                                </span>
-                                <span className="text-[11px] text-slate-300 mt-1 block font-medium">
-                                    {destinataire.nom} • {numeroDestinataire}
-                                </span>
-                                {modeLivraisonActif && (
-                                    <span className="mt-2 inline-block rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-bold text-indigo-200">
-                                        {MODE_LIVRAISON_LABELS[modeLivraisonActif] || modeLivraisonActif}
-                                    </span>
-                                )}
-                            </div>
-
-                            {du?.details?.articles?.length > 0 && (
-                                <div>
-                                    <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">
-                                        {cleanCommandeId ? 'Votre commande' : 'Détail à régler'}
-                                    </h3>
-                                    <div className="space-y-2">
-                                        {du.details.articles.map((a, i) => (
-                                            <div
-                                                key={i}
-                                                className="bg-[#070b12] p-3 rounded-xl border border-slate-800/80 flex justify-between items-center gap-3"
-                                            >
-                                                <p className="font-bold text-sm text-white">
-                                                    {a.nom}
-                                                    {a.quantite > 1 ? ` ×${a.quantite}` : ''}
-                                                </p>
-                                                <span className="text-xs text-indigo-400 font-black whitespace-nowrap">
-                                                    {formatFCFA(a.sousTotal)}
-                                                </span>
-                                            </div>
-                                        ))}
-                                        {du.details.fraisLivraison > 0 && (
-                                            <div className="bg-[#070b12] p-3 rounded-xl border border-slate-800/80 flex justify-between items-center gap-3">
-                                                <p className="font-bold text-sm text-white">Livraison</p>
-                                                <span className="text-xs text-indigo-400 font-black">
-                                                    {formatFCFA(du.details.fraisLivraison)}
-                                                </span>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-                            )}
-
-                            {services.length > 0 && (
-                                <div>
-                                    <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">
-                                        Services sélectionnés ({services.length})
-                                    </h3>
-                                    <div className="space-y-3">
-                                        {services.map((s, idx) => (
-                                            <div
-                                                key={idx}
-                                                className="bg-[#070b12] p-3 rounded-xl border border-slate-800/80 flex justify-between items-center"
-                                            >
-                                                <p className="font-bold text-sm text-white">{s.nom || s.titre}</p>
-                                                {s.prix && (
-                                                    <span className="text-xs text-indigo-400 font-black">
-                                                        {s.prix} FCFA
-                                                    </span>
-                                                )}
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-
-                            {reservationDetails?.adresse && (
-                                <div className="text-xs text-slate-400 border-t border-slate-800 pt-4">
-                                    <span className="font-bold text-slate-300">Adresse : </span>
-                                    {reservationDetails.adresse}
+                                    <button
+                                        type="button"
+                                        disabled={!portefeuilleSuffisant || isProcessing}
+                                        onClick={payerAvecPortefeuille}
+                                        className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
+                                    >
+                                        {portefeuilleSuffisant
+                                            ? 'Payer avec mon portefeuille'
+                                            : 'Solde portefeuille insuffisant'}
+                                    </button>
                                 </div>
                             )}
                         </div>
                     </div>
-                </div>
+                )}
             </div>
         </div>
     );
