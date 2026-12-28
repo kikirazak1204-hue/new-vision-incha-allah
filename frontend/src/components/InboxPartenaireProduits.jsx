@@ -15,9 +15,9 @@ function getAuthSession() {
     const token = localStorage.getItem('token') || '';
     const rawUser = localStorage.getItem('user');
     const user = rawUser ? JSON.parse(rawUser) : null;
-    return { token, userId: user?.id ?? null };
+    return { token, user, userId: user?.id ?? user?._id ?? null };
   } catch {
-    return { token: '', userId: null };
+    return { token: '', user: null, userId: null };
   }
 }
 
@@ -29,8 +29,8 @@ function getImageUrl(image) {
   return clean.startsWith('uploads/') ? `${API_BASE_URL}/${clean}` : `${API_BASE_URL}/uploads/${clean}`;
 }
 
-export default function InboxPartenaireProduits() {
-  const { token, userId } = useMemo(() => getAuthSession(), []);
+export default function InboxPartenaireProduits({ onUnreadChange }) {
+  const { token, user, userId } = useMemo(() => getAuthSession(), []);
 
   const [conversations, setConversations] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -50,13 +50,18 @@ export default function InboxPartenaireProduits() {
       const { data } = await axios.get(`${API_BASE_URL}/api/messages/conversations-partenaire`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      setConversations(Array.isArray(data?.data) ? data.data : []);
+      const list = Array.isArray(data?.data) ? data.data : [];
+      setConversations(list);
+      if (typeof onUnreadChange === 'function') {
+        const total = list.reduce((acc, c) => acc + Number(c.nonLus || 0), 0);
+        onUnreadChange(total);
+      }
     } catch (err) {
       setError(err.response?.data?.message || 'Impossible de charger les messages produits.');
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, onUnreadChange]);
 
   useEffect(() => {
     chargerConversations();
@@ -79,14 +84,17 @@ export default function InboxPartenaireProduits() {
   }, [conversations, search]);
 
   const ouvrirFil = (conv) => {
+    const clientId = conv.clientId ?? conv.client_id ?? conv.client?.id ?? null;
     setActiveThread({
-      clientId: conv.clientId,
+      clientId,
+      client: conv.client || { id: clientId, nom: `Client #${clientId}` },
       produit: {
         id: conv.produitId,
         nom: conv.produit?.nom || `Produit #${conv.produitId}`,
         prix: conv.produit?.prix,
         image: getImageUrl(conv.produit?.image),
-        fournisseurNom: `Client : ${conv.client?.nom || `#${conv.clientId}`}`,
+        fournisseurUserId: userId,
+        fournisseur: { userId },
       },
     });
   };
@@ -210,8 +218,10 @@ export default function InboxPartenaireProduits() {
         }}
         produit={activeThread?.produit || null}
         token={token}
+        user={user}
         userId={userId}
-        clientIdPartenaire={activeThread?.clientId || null}
+        clientId={activeThread?.clientId || null}
+        interlocuteur={activeThread?.client || null}
       />
     </section>
   );
