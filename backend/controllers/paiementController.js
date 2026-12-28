@@ -63,6 +63,19 @@ const normaliserModePaiement = (mode, fallback = null) => {
     return MODES_AUTORISES.has(val) ? val : val;
 };
 
+const estModeDirect = (mode) => {
+    if (!mode) return false;
+    if (Array.isArray(MODES_DIRECTS)) return MODES_DIRECTS.includes(mode);
+    if (MODES_DIRECTS instanceof Set) return MODES_DIRECTS.has(mode);
+    return mode === 'especes';
+};
+
+const modesDirectsListe = () => {
+    if (Array.isArray(MODES_DIRECTS)) return MODES_DIRECTS;
+    if (MODES_DIRECTS instanceof Set) return Array.from(MODES_DIRECTS);
+    return ['especes'];
+};
+
 const hasAdminAccess = (user) => {
     if (!user) return false;
     if (user.role === 'admin') return true;
@@ -355,6 +368,7 @@ exports.createMobileMoneyPaiement = async (req, res) => {
             }
         }
 
+        // Source de vérité : moyen enregistré du partenaire (sans inventer) -> sinon choix explicite du client
         const modePartenaire = normaliserModePaiement(du.destinataire?.methodePaiement);
         const modeDemande = normaliserModePaiement(modePaiement);
         const mode = modePartenaire || modeDemande || (du.typePaiement === 'DEPOT' ? 'mobile_money' : null);
@@ -555,43 +569,236 @@ exports.getClientMissions = async (req, res) => {
             order: [['createdAt', 'DESC']],
         });
 
-        const fournisseurIds = [
-            ...new Set(reservations.map((r) => r.fournisseurId).filter(Boolean)),
-        ];
-        const fournisseurs = fournisseurIds.length
-            ? await Fournisseur.findAll({
-                  where: { id: { [Op.in]: fournisseurIds } },
-                  attributes: ['id', 'nomEntreprise', 'telephone'],
-              })
-            : [];
-        const fournisseurMap = new Map(fournisseurs.map((f) => [f.id, f]));
-
         const data = reservations.map((r) => {
-            const plain = r.toJSON();
-            const paiement = choisirPaiement(plain.paiementsReservation);
-            const bon = plain.bonIntervention || null;
-            const commissionInfo = bon ? commissionDuBon(bon) : null;
-            const prestataire = fournisseurMap.get(plain.fournisseurId) || null;
-            const modeEffectif = normaliserModePaiement(plain.modePaiement, paiement?.modePaiement);
+            const bon = r.bonIntervention;
+            const paiement = choisirPaiement(r.paiementsReservation);
+            const direct = estModeDirect(r.modePaiement);
+            const montant = bon
+                ? Number(
+                      bon.montantFinal ??
+                          Number(bon.montantMainOeuvre || 0) + Number(bon.montantPiecesOutils || 0)
+                  )
+                : null;
+
+            let etat;
+            if (r.statut === 'ANNULEE') etat = 'annulee';
+            else if (!bon) etat = 'sans_bon';
+            else if (!(bon.valide || bon.valideParAdmin)) etat = 'bon_a_valider';
+            else if (paiement?.statut === 'valide') etat = 'paye';
+            else if (paiement?.statut === 'en_attente') etat = 'en_attente';
+            else if (direct) etat = 'direct';
+            else if (paiement?.statut === 'rejete') etat = 'rejete';
+            else if (paiement?.statut === 'rembourse') etat = 'rembourse';
+            else etat = 'a_payer';
 
             return {
-                id: plain.id,
-                serviceNom: plain.serviceNom,
-                statut: plain.statut,
-                modePaiement: modeEffectif,
-                modeLibelle: modeEffectif ? (LIBELLES_MODE[modeEffectif] || modeEffectif) : null,
-                estDirect: MODES_DIRECTS ? MODES_DIRECTS.has(modeEffectif) : modeEffectif === 'especes',
-                fournisseurId: plain.fournisseurId,
-                prestataire,
-                bonIntervention: bon,
-                commission: commissionInfo,
+                reservationId: r.id,
+                serviceNom: r.serviceNom,
+                statutMission: r.statut,
+                modePaiement: r.modePaiement,
+                montant,
+                mainOeuvre: bon ? Number(bon.montantMainOeuvre || 0) : null,
+                pieces: bon ? Number(bon.montantPiecesOutils || 0) : null,
+                etat,
                 paiement: resumePaiement(paiement),
-                createdAt: plain.createdAt,
             };
         });
 
-        return res.status(200).json({ success: true, data });
+        const cmds = await Commande.findAll({
+            where: { clientId: req.user.id },
+            include: [
+                {
+                    model: Paiement,
+                    as: 'paiementsCommande',
+                    required: false,
+                    where: { typePaiement: { [Op.in]: ['COMMANDE', 'LIVRAISON'] } },
+                },
+            ],
+            order: [['createdAt', 'DESC']],
+        });
+
+        const commandes = cmds.map((c) => {
+            const tousPaiements = c.paiementsCommande || [];
+            const paiement = choisirPaiement(tousPaiements.filter((p) => p.typePaiement === 'COMMANDE'));
+            const paiementLivraison = choisirPaiement(tousPaiements.filter((p) => p.typePaiement === 'LIVRAISON'));
+            const statutCmd = String(c.statut || '').toUpperCase();
+            let etat;
+            if (paiement?.statut === 'valide') etat = 'paye';
+            else if (paiement?.statut === 'en_attente') etat = 'en_attente';
+            else if (paiement?.statut === 'rembourse') etat = 'rembourse';
+            else if (statutCmd === 'ANNULEE' || statutCmd === 'ANNULÉE') etat = 'annulee';
+            else if (paiement?.statut === 'rejete') etat = 'rejete';
+            else etat = 'a_payer';
+
+            return {
+                commandeId: c.id,
+                montant: Number(c.montantTotal),
+                fraisLivraison: Number(c.fraisLivraison || 0),
+                etat,
+                statutCommande: c.statut,
+                modeLivraison: c.modeLivraison,
+                statutFraisLivraison: c.statutFraisLivraison,
+                codeConfirmation: etat === 'paye' ? c.codeConfirmation : null,
+                date: c.createdAt,
+                paiement: resumePaiement(paiement),
+                paiementLivraison: resumePaiement(paiementLivraison),
+            };
+        });
+
+        const somme = (arr, etat) =>
+            arr.filter((x) => x.etat === etat).reduce((s, x) => s + (x.montant || 0), 0);
+
+        return res.json({
+            success: true,
+            data,
+            commandes,
+            totaux: {
+                paye: somme(data, 'paye') + somme(commandes, 'paye'),
+                enAttente: somme(data, 'en_attente') + somme(commandes, 'en_attente'),
+                aPayer: somme(data, 'a_payer') + somme(commandes, 'a_payer'),
+            },
+        });
     } catch (e) {
         return reponseErreur(res, e, 'getClientMissions');
+    }
+};
+
+exports.getPortefeuilleFournisseur = async (req, res) => {
+    try {
+        if (!req.user?.id) throw new ErreurPaiement(401, 'Non autorisé.');
+        const profil = await Fournisseur.findOne({ where: { userId: req.user.id }, attributes: ['id'] });
+        if (!profil) throw new ErreurPaiement(403, 'Profil prestataire introuvable.');
+        const fid = profil.id;
+        const TYPES = { [Op.in]: ['COMMANDE', 'MISSION'] };
+        const STATUTS = { [Op.in]: ['valide', 'en_attente'] };
+
+        const solde = await Solde.findOne({ where: { fournisseurId: fid } });
+
+        const parts = await PaiementPart.findAll({ where: { fournisseurId: fid } });
+        const idsParts = [...new Set(parts.map((x) => x.paiementId).filter(Boolean))];
+        const partParPaiement = new Map();
+        for (const x of parts) {
+            if (!x.paiementId) continue;
+            const prev = partParPaiement.get(x.paiementId) || {
+                montant: 0,
+                commission: 0,
+                net: 0,
+                taux: Number(x.taux || 0),
+            };
+            partParPaiement.set(x.paiementId, {
+                montant: prev.montant + Number(x.montant || 0),
+                commission: prev.commission + Number(x.commission || 0),
+                net: prev.net + Number(x.net || 0),
+                taux: Number(x.taux ?? prev.taux ?? 0),
+            });
+        }
+
+        const avecParts = idsParts.length
+            ? await Paiement.findAll({ where: { id: { [Op.in]: idsParts }, typePaiement: TYPES, statut: STATUTS } })
+            : [];
+        const anciens = await Paiement.findAll({
+            where: {
+                fournisseurId: fid,
+                typePaiement: TYPES,
+                statut: STATUTS,
+                ...(idsParts.length ? { id: { [Op.notIn]: idsParts } } : {}),
+            },
+        });
+
+        const ligne = (p, part) => ({
+            id: p.id,
+            type: p.typePaiement,
+            commandeId: p.commandeId,
+            reservationId: p.reservationId,
+            referenceCompteRecepteur: `CPT-FRN-${fid}`,
+            montant: Number(part ? part.montant : p.montant),
+            commission: Number(part ? part.commission : p.commissionKanari),
+            net: Number(part ? part.net : p.montantNet),
+            taux: Number(part ? part.taux : p.tauxCommission),
+            statut: p.statut,
+            modePaiement: p.modePaiement,
+            modeLibelle: LIBELLES_MODE[p.modePaiement] || p.modePaiement,
+            transactionId: p.transactionId,
+            date: p.confirmationDate || p.createdAt,
+        });
+
+        const toutes = [
+            ...avecParts.map((p) => ligne(p, partParPaiement.get(p.id))),
+            ...anciens.map((p) => ligne(p)),
+        ]
+            .sort((a, b) => new Date(b.date) - new Date(a.date))
+            .slice(0, 300);
+
+        const encaissements = toutes.filter((x) => x.statut === 'valide');
+        const enAttente = toutes.filter((x) => x.statut === 'en_attente');
+
+        const directes = await Reservation.findAll({
+            where: {
+                fournisseurId: fid,
+                modePaiement: { [Op.in]: modesDirectsListe() },
+                commissionStatut: { [Op.in]: ['en_attente', 'en_retard'] },
+            },
+            attributes: ['id', 'serviceNom', 'commissionStatut', 'commissionDateLimite'],
+            include: [
+                {
+                    model: BonIntervention,
+                    as: 'bonIntervention',
+                    required: true,
+                    where: { [Op.or]: [{ valide: true }, { valideParAdmin: true }] },
+                },
+            ],
+        });
+
+        const depots = await Paiement.findAll({
+            where: { fournisseurId: fid, typePaiement: 'COMMISSION', statut: 'en_attente' },
+            attributes: ['reservationId'],
+        });
+        const enVerification = new Set(depots.map((d) => d.reservationId));
+        const maintenant = Date.now();
+
+        const commissionsDues = directes
+            .map((r) => {
+                const bon = r.bonIntervention;
+                const limite = r.commissionDateLimite ? new Date(r.commissionDateLimite) : null;
+                const retard =
+                    r.commissionStatut === 'en_retard' || (!!limite && limite.getTime() < maintenant);
+                return {
+                    reservationId: r.id,
+                    serviceNom: r.serviceNom,
+                    montantMission: Number(bon.montantFinal || 0),
+                    commission: commissionDuBon(bon),
+                    dateLimite: limite,
+                    retard,
+                    joursRetard:
+                        retard && limite
+                            ? Math.max(1, Math.ceil((maintenant - limite.getTime()) / 86400000))
+                            : 0,
+                    depotEnVerification: enVerification.has(r.id),
+                };
+            })
+            .filter((c) => c.commission > 0)
+            .sort((a, b) => Number(b.retard) - Number(a.retard));
+
+        const somme = (arr, k) => arr.reduce((s, x) => s + x[k], 0);
+        return res.json({
+            success: true,
+            referenceCompteRecepteur: `CPT-FRN-${fid}`,
+            totaux: {
+                solde: Number(solde?.solde || 0),
+                totalGagne: Number(solde?.totalGagne || 0),
+                totalRetire: Number(solde?.totalRetire || 0),
+                brut: somme(encaissements, 'montant'),
+                commission: somme(encaissements, 'commission'),
+                net: somme(encaissements, 'net'),
+                enAttenteNet: somme(enAttente, 'net'),
+                commissionsDues: somme(commissionsDues, 'commission'),
+                commissionsEnRetard: somme(commissionsDues.filter((c) => c.retard), 'commission'),
+            },
+            encaissements,
+            enAttente,
+            commissionsDues,
+        });
+    } catch (e) {
+        return reponseErreur(res, e, 'getPortefeuilleFournisseur');
     }
 };
