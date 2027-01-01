@@ -1,5 +1,10 @@
 ﻿const axios = require('axios');
 
+function cleanEnvValue(val, fallback = '') {
+  if (typeof val !== 'string') return fallback;
+  return val.trim().replace(/^["']|["']$/g, '').replace(/[\r\n]+/g, '');
+}
+
 function parseLLMOutput(rawText) {
   if (!rawText) {
     return {
@@ -13,7 +18,7 @@ function parseLLMOutput(rawText) {
     };
   }
 
-  const cleaned = rawText
+  const cleaned = String(rawText)
     .replace(/^```json\s*/i, '')
     .replace(/^```\s*/i, '')
     .replace(/```$/i, '')
@@ -22,7 +27,7 @@ function parseLLMOutput(rawText) {
   try {
     const parsed = JSON.parse(cleaned);
     return {
-      intent: parsed.intent || 'INFO_MISSION',
+      intent: cleanEnvValue(parsed.intent, 'INFO_MISSION'),
       reply: parsed.reply || rawText,
       collected:
         parsed.collected && typeof parsed.collected === 'object'
@@ -33,7 +38,7 @@ function parseLLMOutput(rawText) {
         : [],
       ready_to_create: Boolean(parsed.ready_to_create),
       needs_human: Boolean(parsed.needs_human),
-      next_action: parsed.next_action || 'NONE',
+      next_action: cleanEnvValue(parsed.next_action, 'NONE'),
     };
   } catch (_) {
     return {
@@ -49,13 +54,15 @@ function parseLLMOutput(rawText) {
 }
 
 async function callGemini({ systemPrompt, history = [], userMessage }) {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const apiKey = cleanEnvValue(process.env.GEMINI_API_KEY);
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY manquante');
   }
 
-  const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
-  const url = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const model = cleanEnvValue(process.env.GEMINI_MODEL, 'gemini-2.5-flash');
+  const url = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(
+    model
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const contents = [
     ...history.map((m) => ({
@@ -89,22 +96,31 @@ async function callGemini({ systemPrompt, history = [], userMessage }) {
 }
 
 async function callOpenRouter({ systemPrompt, history = [], userMessage }) {
-  const apiKey = (process.env.OPENROUTER_API_KEY || '').trim();
+  const apiKey = cleanEnvValue(process.env.OPENROUTER_API_KEY);
   if (!apiKey) {
     throw new Error('OPENROUTER_API_KEY manquante');
   }
 
-  const model = (
-    process.env.OPENROUTER_MODEL || 'google/gemma-3-27b-it:free'
-  ).trim();
+  const model = cleanEnvValue(
+    process.env.OPENROUTER_MODEL,
+    'google/gemma-3-27b-it:free'
+  );
+  const rawEndpoint = cleanEnvValue(
+    process.env.OPENROUTER_URL,
+    '[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)'
+  );
+  const endpoint = rawEndpoint.startsWith('http')
+    ? rawEndpoint
+    : '[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)';
+
   const res = await axios.post(
-    '[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)',
+    endpoint,
     {
       model,
       messages: [
         ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
         ...history.map((m) => ({
-          role: m.role,
+          role: m.role === 'assistant' ? 'assistant' : 'user',
           content: String(m.content || ''),
         })),
         { role: 'user', content: String(userMessage || '') },
@@ -114,6 +130,8 @@ async function callOpenRouter({ systemPrompt, history = [], userMessage }) {
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
+        'HTTP-Referer': '[https://kanarie.vercel.app](https://kanarie.vercel.app)',
+        'X-Title': 'Kanari Service Assistant',
       },
       timeout: 25000,
     }
@@ -123,7 +141,7 @@ async function callOpenRouter({ systemPrompt, history = [], userMessage }) {
 }
 
 async function callLLM(payload) {
-  const provider = (process.env.LLM_PROVIDER || 'gemini').toLowerCase().trim();
+  const provider = cleanEnvValue(process.env.LLM_PROVIDER, 'gemini').toLowerCase();
 
   try {
     if (provider === 'openrouter') {
@@ -131,19 +149,20 @@ async function callLLM(payload) {
     }
     return await callGemini(payload);
   } catch (err) {
-    console.error(
-      '[llmClient] Erreur fournisseur:',
-      err.response?.status || err.message
-    );
+    console.error('[llmClient] Erreur fournisseur:', err.message, {
+      provider,
+      status: err.response?.status,
+      url: err.config?.url,
+    });
 
-    if (provider !== 'openrouter' && process.env.OPENROUTER_API_KEY) {
+    if (provider !== 'openrouter' && cleanEnvValue(process.env.OPENROUTER_API_KEY)) {
       try {
         return await callOpenRouter(payload);
       } catch (fallbackErr) {
-        console.error(
-          '[llmClient] Fallback OpenRouter échoué:',
-          fallbackErr.message
-        );
+        console.error('[llmClient] Fallback OpenRouter échoué:', fallbackErr.message, {
+          status: fallbackErr.response?.status,
+          url: fallbackErr.config?.url,
+        });
       }
     }
 
