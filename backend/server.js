@@ -4,8 +4,14 @@ const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
 
-// Importation de la connexion Sequelize
-const { sequelize } = require('./models');
+// Importation de la connexion Sequelize et modèles existants
+const db = require('./models');
+const { sequelize } = db;
+
+// Automatisation Kanari Service (10 fichiers)
+const { initAutomationModels } = require('./models/automationModels');
+const { createAssistantRouter } = require('./routes/assistantRoutes');
+const { startReportScheduler } = require('./jobs/reportScheduler');
 
 // Job planifié : validation automatique des bons d'intervention après 24h
 const { runAutoValiderBonsIntervention } = require('./jobs/autoValiderBonsIntervention');
@@ -66,7 +72,7 @@ app.use(cors({
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Sert les fichiers uploadés en local (inclut /uploads/vocaux)
+// Sert les fichiers uploadés en local (inclut /uploads/vocaux et /uploads/automation)
 app.use('/uploads', express.static(uploadDir));
 
 // ==========================================
@@ -89,7 +95,6 @@ app.use('/api/users', require('./routes/users'));
 app.use('/api/reservations', require('./routes/reservations'));
 app.use('/api/admin', require('./routes/admin'));
 
-// Route dédiée Dossiers 360°, KYC, Contrats, Recrutement & Audit
 const adminDossiersRoutePath = path.join(__dirname, 'routes', 'adminDossiers.js');
 if (fs.existsSync(adminDossiersRoutePath)) {
     app.use('/api/admin/dossiers', require('./routes/adminDossiers'));
@@ -114,13 +119,19 @@ app.use('/api/settings', require('./routes/settings'));
 app.use('/api/abonnements', require('./routes/abonnements'));
 app.use('/api/branches', require('./routes/branches'));
 
-// Route dédiée Commandes & Vérification de Badges Kanari
 const badgeOrdersRoutePath = path.join(__dirname, 'routes', 'badgeOrders.js');
 if (fs.existsSync(badgeOrdersRoutePath)) {
     app.use('/api/badge-orders', require('./routes/badgeOrders'));
 } else {
     console.warn('⚠️ Route ./routes/badgeOrders.js non trouvée.');
 }
+
+// Initialisation des modèles & routes d'automatisation (AVANT le 404)
+const automationModels = initAutomationModels(sequelize);
+automationModels.PartnerModel = db.Fournisseur || db.User || null;
+automationModels.MissionModel = db.Reservation || db.Commande || null;
+
+app.use('/api', createAssistantRouter(automationModels));
 
 // ==========================================
 // 5. GESTION DES ROUTES INEXISTANTES (404)
@@ -338,6 +349,7 @@ const startServer = async () => {
         });
 
         demarrerJobAutoValidation();
+        startReportScheduler(automationModels);
     } catch (error) {
         console.error('❌ Impossible de se connecter ou de synchroniser la base de données :', error);
         process.exit(1);

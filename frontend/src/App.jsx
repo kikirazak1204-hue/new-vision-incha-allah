@@ -35,6 +35,7 @@ import GlobalLocationBar from './components/GlobalLocationBar';
 import AutoTranslator from './components/AutoTranslator';
 import NotificationsInit from './components/NotificationsInit';
 import OrderTracking from './components/OrderTracking';
+import KanariChatBubble from './components/KanariChatBubble';
 
 // Composants Badges & Pilotage Kanari
 import KanariBadgeGenerator from './components/KanariBadgeGenerator';
@@ -176,8 +177,8 @@ function AdminRouteGuard({ children }) {
 }
 
 /**
-- Redirection propre pour tout lien "Message au partenaire" (/message-partenaire/:id
-- ou /messages/:id) afin de guider directement vers le profil du bon partenaire.
+ * Redirection propre pour tout lien "Message au partenaire" (/message-partenaire/:id
+ * ou /messages/:id) afin de guider directement vers le profil du bon partenaire.
  */
 function PartnerMessageRedirect() {
   const { id } = useParams();
@@ -188,7 +189,7 @@ function PartnerMessageRedirect() {
 }
 
 /**
-- Pastille de géolocalisation intégrée proprement dans la navbar (desktop & mobile).
+ * Pastille de géolocalisation intégrée proprement dans la navbar (desktop & mobile).
  */
 function NavbarGeoPill({ compact = false }) {
   return (
@@ -360,7 +361,8 @@ function PremiumNavbar() {
             </span>
           </div>
         </Link>
-         {/* Navigation principale (Desktop) */}
+
+        {/* Navigation principale (Desktop) */}
         <nav
           className="hidden items-center gap-1 lg:flex"
           aria-label="Navigation principale"
@@ -760,10 +762,11 @@ export default function App() {
               </Routes>
             </main>
 
+            <KanariChatBubble />
             <MobileBottomNav />
           </div>
         </NavigationProvider>
       </PanierProvider>
     </AuthProvider>
   );
-} 
+}

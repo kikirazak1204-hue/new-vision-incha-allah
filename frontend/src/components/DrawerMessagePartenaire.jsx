@@ -4,6 +4,13 @@ const API_URL = (
   import.meta.env.VITE_API_URL || 'https://newvision-backend.onrender.com'
 ).replace(/\/$/, '');
 
+const QUICK_REPLIES_PARTNER = [
+  'Bonjour, je suis disponible pour ce besoin à Niamey.',
+  'Pouvez-vous préciser votre quartier et un repère ?',
+  'Je peux passer dans 30 minutes pour vérifier.',
+  'Devis transparent après constat sur place.',
+];
+
 const resolveMediaUrl = (url) => {
   if (!url) return '';
   if (/^(https?:|blob:|data:)/i.test(url)) return url;
@@ -44,6 +51,8 @@ export default function DrawerMessagePartenaire({
   userId,
   clientId: clientIdProp,
   interlocuteur,
+  conversations = [],
+  onSelectConversation,
 }) {
   const isOpen = Boolean(ouvert ?? open);
   const handleClose = onFermer ?? onClose;
@@ -57,7 +66,18 @@ export default function DrawerMessagePartenaire({
   const produitId = produit?.id ?? produit?._id ?? produit?.produitId ?? null;
   const fournisseurUserId = produit?.fournisseur?.userId ?? produit?.fournisseurUserId ?? null;
 
-  const clientIdExterne = clientIdProp ?? interlocuteur?.id ?? interlocuteur?.clientId ?? null;
+  const [selectedClientId, setSelectedClientId] = useState(
+    clientIdProp ?? interlocuteur?.id ?? interlocuteur?.clientId ?? null
+  );
+
+  useEffect(() => {
+    const nextClient = clientIdProp ?? interlocuteur?.id ?? interlocuteur?.clientId ?? null;
+    if (nextClient != null) {
+      setSelectedClientId(nextClient);
+    }
+  }, [clientIdProp, interlocuteur?.id, interlocuteur?.clientId, reservationId, produitId]);
+
+  const clientIdExterne = selectedClientId ?? clientIdProp ?? interlocuteur?.id ?? interlocuteur?.clientId ?? null;
 
   const isPartnerUser = Boolean(
     user?.role === 'partenaire' ||
@@ -79,12 +99,29 @@ export default function DrawerMessagePartenaire({
     ? Number(clientIdExterne) || null
     : Number(currentUserId) || null;
 
+  const activeConvObj = Array.isArray(conversations)
+    ? conversations.find(
+        (c) =>
+          String(c.clientId ?? c.id ?? '') === String(clientIdCible ?? '') ||
+          (reservationId && String(c.reservationId ?? '') === String(reservationId))
+      )
+    : null;
+
   const nomInterlocuteur =
+    activeConvObj?.clientNom ??
+    activeConvObj?.nom ??
     interlocuteur?.nom ??
     produit?.fournisseur?.nom ??
     produit?.partenaireNom ??
     produit?.vendeurNom ??
     (isPartnerUser ? 'Client' : 'Partenaire Kanari');
+
+  const telephoneInterlocuteur =
+    activeConvObj?.telephone ??
+    activeConvObj?.clientTelephone ??
+    interlocuteur?.telephone ??
+    interlocuteur?.phone ??
+    '';
 
   const [messages, setMessages] = useState([]);
   const [texte, setTexte] = useState('');
@@ -103,7 +140,6 @@ export default function DrawerMessagePartenaire({
   const endRef = useRef(null);
   const prevCountRef = useRef(0);
 
-  // Réinitialise l'affichage quand on change de conversation ou de produit
   useEffect(() => {
     setMessages([]);
     setErreur('');
@@ -122,7 +158,7 @@ export default function DrawerMessagePartenaire({
 
       if (isPartnerUser && !reservationId && !clientIdCible) {
         if (!silencieux) {
-          setErreur('Sélectionne une conversation client pour ouvrir ce fil.');
+          setErreur('Choisis un client dans la liste ci-dessus pour afficher ses messages.');
         }
         return;
       }
@@ -165,6 +201,14 @@ export default function DrawerMessagePartenaire({
 
         setMessages(liste);
         setErreur('');
+
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('kanari-messages-seen', {
+              detail: { reservationId, produitId, clientId: clientIdCible },
+            })
+          );
+        }
       } catch (err) {
         if (err?.name === 'AbortError') return;
         if (!silencieux) {
@@ -217,9 +261,8 @@ export default function DrawerMessagePartenaire({
     }
   }, [isOpen, recording, arreterEnregistrement]);
 
-  const envoyerMessageTexte = async (e) => {
-    e.preventDefault();
-    const contenu = texte.trim();
+  const envoyerContenuTexte = async (contenuBrut) => {
+    const contenu = String(contenuBrut || '').trim();
     if (!contenu || sending) return;
 
     if (!effectiveToken) {
@@ -228,7 +271,7 @@ export default function DrawerMessagePartenaire({
     }
 
     if (isPartnerUser && !reservationId && !clientIdCible) {
-      setErreur('clientId requis pour répondre à ce client.');
+      setErreur('Choisis un client avant de répondre.');
       return;
     }
 
@@ -271,6 +314,11 @@ export default function DrawerMessagePartenaire({
     }
   };
 
+  const envoyerMessageTexte = async (e) => {
+    e.preventDefault();
+    await envoyerContenuTexte(texte);
+  };
+
   const demarrerEnregistrement = async () => {
     setErreur('');
     if (!effectiveToken) {
@@ -278,7 +326,7 @@ export default function DrawerMessagePartenaire({
       return;
     }
     if (isPartnerUser && !reservationId && !clientIdCible) {
-      setErreur('clientId requis pour envoyer un vocal à ce client.');
+      setErreur('Choisis un client pour envoyer un vocal.');
       return;
     }
 
@@ -372,40 +420,112 @@ export default function DrawerMessagePartenaire({
 
   if (!isOpen) return null;
 
+  const nonLusCount = messages.filter((m) => {
+    const exp = m.expediteur || null;
+    const senderId = exp?.id ?? m.senderId ?? null;
+    const isMe =
+      currentUserId != null &&
+      senderId != null &&
+      String(senderId) === String(currentUserId);
+    return !isMe && m.lu === false;
+  }).length;
+
   return (
     <div
-      className="fixed inset-0 z-[95] flex justify-end bg-[#071120]/55 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[95] flex justify-end bg-[#071120]/60 backdrop-blur-[2px]"
       onClick={handleClose}
     >
       <div
-        className="flex h-full w-full max-w-md flex-col bg-[#f4f6fa] shadow-2xl"
+        className="flex h-full w-full max-w-lg flex-col bg-[#f4f6fa] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="bg-gradient-to-r from-[#0d1d36] to-[#173056] px-4 py-3.5 text-white shadow-md">
+        {/* En-tête haute visibilité */}
+        <div className="bg-gradient-to-r from-[#061A3A] to-[#123D72] px-4 py-3.5 text-white shadow-md">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/15 text-sm font-bold ring-1 ring-white/25">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#F2B632] text-sm font-black text-[#061A3A] ring-2 ring-white/30">
                 {getInitiales(nomInterlocuteur)}
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h2 className="truncate text-sm font-semibold">{nomInterlocuteur}</h2>
-                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="truncate text-sm font-bold">{nomInterlocuteur}</h2>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    {isPartnerUser ? 'Espace Partenaire' : 'Client'}
+                  </span>
+                  {nonLusCount > 0 && (
+                    <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-[#061A3A]">
+                      {nonLusCount} nouveau{nonLusCount > 1 ? 'x' : ''}
+                    </span>
+                  )}
                 </div>
-                <p className="truncate text-[11px] text-white/75">
-                  {isPartnerUser ? 'Client intéressé' : 'Partenaire vérifié'}
+                <p className="truncate text-[11px] text-amber-100/85">
+                  {telephoneInterlocuteur
+                    ? `Tél : ${telephoneInterlocuteur}`
+                    : reservationId
+                    ? `Mission / Réservation #${reservationId}`
+                    : 'Messagerie directe Kanari Service'}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleClose}
-              aria-label="Fermer la messagerie"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-sm hover:bg-white/20"
-            >
-              ✕
-            </button>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => chargerMessages(false)}
+                disabled={loading}
+                title="Actualiser la conversation"
+                className="rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-white/20 disabled:opacity-50"
+              >
+                ↻
+              </button>
+              <button
+                type="button"
+                onClick={handleClose}
+                aria-label="Fermer la messagerie"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-sm hover:bg-white/20"
+              >
+                ✕
+              </button>
+            </div>
           </div>
+
+          {/* Sélecteur de conversations clients pour le partenaire */}
+          {isPartnerUser && Array.isArray(conversations) && conversations.length > 0 && (
+            <div className="mt-3">
+              <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-amber-200/90">
+                Clients en attente de réponse ({conversations.length})
+              </label>
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {conversations.map((conv) => {
+                  const cid = conv.clientId ?? conv.id;
+                  const active = String(cid) === String(clientIdCible ?? '');
+                  return (
+                    <button
+                      key={`${cid}-${conv.reservationId || ''}`}
+                      type="button"
+                      onClick={() => {
+                        setSelectedClientId(cid);
+                        onSelectConversation?.(conv);
+                      }}
+                      className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                        active
+                          ? 'bg-[#F2B632] text-[#061A3A] shadow-sm'
+                          : 'bg-white/10 text-white hover:bg-white/20'
+                      }`}
+                    >
+                      <span>{conv.clientNom || conv.nom || `Client #${cid}`}</span>
+                      {Number(conv.unreadCount || 0) > 0 && (
+                        <span className="ml-1.5 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          {conv.unreadCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {produit && (
             <div className="mt-3 flex items-center gap-3 rounded-xl bg-white/10 p-2 backdrop-blur-sm">
@@ -434,6 +554,7 @@ export default function DrawerMessagePartenaire({
           )}
         </div>
 
+        {/* Fil de messages */}
         <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
           {loading && (
             <div className="flex justify-center py-6">
@@ -446,9 +567,13 @@ export default function DrawerMessagePartenaire({
           {!loading && messages.length === 0 && !erreur && (
             <div className="mx-auto mt-10 max-w-xs rounded-2xl border border-slate-200 bg-white p-5 text-center shadow-sm">
               <p className="text-2xl">💬</p>
-              <p className="mt-2 text-sm font-semibold text-[#10213b]">Démarre la discussion</p>
+              <p className="mt-2 text-sm font-semibold text-[#10213b]">
+                {isPartnerUser ? 'Aucun message encore' : 'Démarre la discussion'}
+              </p>
               <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                Écris un message ou envoie un vocal au sujet de ce produit.
+                {isPartnerUser
+                  ? 'Les messages envoyés par ce client apparaîtront ici en temps réel.'
+                  : 'Écris un message ou envoie un vocal au sujet de ce produit.'}
               </p>
             </div>
           )}
@@ -507,7 +632,7 @@ export default function DrawerMessagePartenaire({
                   className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm shadow-sm ${
                     isMe
                       ? 'rounded-tr-sm bg-[#10213b] text-white'
-                      : 'rounded-tl-sm border border-slate-200/80 bg-white text-slate-800'
+                      : 'rounded-tl-sm border-2 border-amber-200/80 bg-white text-slate-900'
                   }`}
                 >
                   {isAudio ? (
@@ -538,6 +663,24 @@ export default function DrawerMessagePartenaire({
           </div>
         )}
 
+        {/* Réponses rapides pour le partenaire */}
+        {isPartnerUser && !recording && (
+          <div className="flex gap-1.5 overflow-x-auto border-t border-slate-100 bg-slate-50 px-3 py-2">
+            {QUICK_REPLIES_PARTNER.map((rep) => (
+              <button
+                key={rep}
+                type="button"
+                disabled={sending}
+                onClick={() => envoyerContenuTexte(rep)}
+                className="shrink-0 rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] font-medium text-slate-700 transition hover:border-[#061A3A] hover:text-[#061A3A] disabled:opacity-50"
+              >
+                {rep}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Zone de saisie */}
         <div className="border-t border-slate-200 bg-white p-3">
           {recording ? (
             <div className="flex items-center justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 px-3 py-2.5">
@@ -580,7 +723,11 @@ export default function DrawerMessagePartenaire({
                 type="text"
                 value={texte}
                 onChange={(e) => setTexte(e.target.value)}
-                placeholder="Écrire un message…"
+                placeholder={
+                  isPartnerUser
+                    ? `Répondre à ${nomInterlocuteur}…`
+                    : 'Écrire un message…'
+                }
                 className="flex-1 rounded-full border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-900 outline-none transition focus:border-[#10213b] focus:bg-white"
               />
               <button
@@ -588,7 +735,7 @@ export default function DrawerMessagePartenaire({
                 disabled={sending || !texte.trim()}
                 className="rounded-full bg-[#10213b] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#193258] disabled:opacity-45"
               >
-                {sending ? '…' : 'Envoyer'}
+                {sending ? '…' : 'Répondre'}
               </button>
             </form>
           )}
